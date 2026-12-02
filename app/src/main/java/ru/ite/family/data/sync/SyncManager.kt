@@ -14,6 +14,8 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.EventEntity
+import ru.ite.family.data.local.EventParticipantEntity
 import ru.ite.family.data.local.FamilyDatabase
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.data.local.ShoppingCardEntity
@@ -159,6 +161,7 @@ class SyncManager(
             "task" -> dao.ackTask(entityId, revision)
             "shopping_card" -> dao.ackCard(entityId, revision)
             "shopping_item" -> dao.ackItem(entityId, revision)
+            "event" -> dao.ackEvent(entityId, revision)
         }
     }
 
@@ -169,6 +172,7 @@ class SyncManager(
             "task" -> dao.setTaskSync(entityId, revision, pending)
             "shopping_card" -> dao.setCardSync(entityId, revision, pending)
             "shopping_item" -> dao.setItemSync(entityId, revision, pending)
+            "event" -> dao.setEventSync(entityId, revision, pending)
         }
     }
 
@@ -203,6 +207,34 @@ class SyncManager(
                             category.emoji,
                             hexColor(category.color),
                             category.position,
+                        ),
+                    )
+                } else {
+                    null
+                },
+            )
+        }
+        dao.pendingEvents().forEach { event ->
+            val participants = dao.eventParticipants(event.id).map { it.memberId }
+            changes += ChangeDto(
+                entity = "event",
+                entityId = event.id,
+                op = opFor(event.deletedAt, event.revision),
+                baseRevision = event.revision,
+                data = if (event.deletedAt == null) {
+                    api.json.encodeToJsonElement(
+                        EventDto(
+                            id = event.id,
+                            categoryId = event.categoryId,
+                            title = event.title,
+                            placeName = event.placeName,
+                            address = event.address,
+                            startsAt = isoMillis(event.startsAt) ?: "",
+                            durationMin = event.durationMin,
+                            allDay = event.allDay,
+                            note = event.note,
+                            status = event.status,
+                            participantIds = participants,
                         ),
                     )
                 } else {
@@ -388,6 +420,10 @@ class SyncManager(
                         },
                         priority = dto.priority,
                         status = dto.status,
+                        seriesId = existing?.seriesId,
+                        repeatWeekdays = existing?.repeatWeekdays ?: 0,
+                        repeatMonthlyDay = existing?.repeatMonthlyDay ?: 0,
+                        repeatUntilEpochDay = existing?.repeatUntilEpochDay,
                         revision = change.revision,
                         pendingSync = pending,
                         createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -397,6 +433,50 @@ class SyncManager(
                 dao.clearAssignees(dto.id)
                 if (dto.assigneeIds.isNotEmpty()) {
                     dao.addAssignees(dto.assigneeIds.map { TaskAssigneeEntity(dto.id, it) })
+                }
+            }
+            "event" -> {
+                val existing = dao.event(change.entityId)
+                if (change.op == "delete" || data == null) {
+                    existing?.let {
+                        dao.insertEvent(
+                            it.copy(
+                                deletedAt = System.currentTimeMillis(),
+                                revision = change.revision,
+                                pendingSync = pending,
+                            ),
+                        )
+                    }
+                    return
+                }
+                val dto = api.json.decodeFromJsonElement<EventDto>(data)
+                dao.insertEvent(
+                    EventEntity(
+                        id = dto.id,
+                        categoryId = dto.categoryId ?: existing?.categoryId.orEmpty(),
+                        title = dto.title,
+                        placeName = dto.placeName,
+                        address = dto.address,
+                        startsAt = parseIsoMillis(dto.startsAt) ?: System.currentTimeMillis(),
+                        durationMin = dto.durationMin,
+                        allDay = dto.allDay,
+                        note = dto.note,
+                        status = dto.status,
+                        seriesId = existing?.seriesId,
+                        repeatWeekdays = existing?.repeatWeekdays ?: 0,
+                        repeatMonthlyDay = existing?.repeatMonthlyDay ?: 0,
+                        repeatUntilEpochDay = existing?.repeatUntilEpochDay,
+                        revision = change.revision,
+                        pendingSync = pending,
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+                dao.clearEventParticipants(dto.id)
+                if (dto.participantIds.isNotEmpty()) {
+                    dao.addEventParticipants(
+                        dto.participantIds.map { EventParticipantEntity(dto.id, it) },
+                    )
                 }
             }
             "shopping_card" -> {
@@ -476,6 +556,9 @@ class SyncManager(
             }
             "shopping_item" -> dao.item(entityId)?.let {
                 dao.insertItem(it.copy(deletedAt = System.currentTimeMillis(), pendingSync = false))
+            }
+            "event" -> dao.event(entityId)?.let {
+                dao.insertEvent(it.copy(deletedAt = System.currentTimeMillis(), pendingSync = false))
             }
         }
     }

@@ -29,6 +29,21 @@ data class CategoryDto(
 )
 
 @Serializable
+data class EventDto(
+    val id: String,
+    @SerialName("category_id") val categoryId: String? = null,
+    val title: String,
+    @SerialName("place_name") val placeName: String = "",
+    val address: String = "",
+    @SerialName("starts_at") val startsAt: String,
+    @SerialName("duration_min") val durationMin: Int = 60,
+    @SerialName("all_day") val allDay: Boolean = false,
+    val note: String = "",
+    val status: String = "planned",
+    @SerialName("participant_ids") val participantIds: List<String> = emptyList(),
+)
+
+@Serializable
 data class TaskDto(
     val id: String,
     val title: String,
@@ -130,4 +145,5 @@ data class JoinResponse(
     val tasks: List<TaskDto> = emptyList(),
     val cards: List<CardDto> = emptyList(),
     val items: List<ItemDto> = emptyList(),
+    val events: List<EventDto> = emptyList(),
 )

@@ -78,11 +78,23 @@ interface EventDao {
         addParticipants(memberIds.map { EventParticipantEntity(event.id, it) })
     }
 
-    @Query("UPDATE events SET status = :status, updatedAt = :now WHERE id = :id")
+    @Query("UPDATE events SET status = :status, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun setStatus(id: String, status: String, now: Long)
 
-    @Query("UPDATE events SET deletedAt = :now, updatedAt = :now WHERE id = :id")
+    @Query("UPDATE events SET deletedAt = :now, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
+
+    @Query(
+        "SELECT * FROM events WHERE title = :title AND startsAt = :startsAt " +
+            "ORDER BY CASE WHEN deletedAt IS NULL THEN 0 ELSE 1 END LIMIT 1",
+    )
+    suspend fun findByStart(title: String, startsAt: Long): EventEntity?
+
+    @Query(
+        "UPDATE events SET deletedAt = :now, updatedAt = :now, pendingSync = 1 " +
+            "WHERE seriesId = :seriesId AND startsAt >= :from AND deletedAt IS NULL",
+    )
+    suspend fun softDeleteSeriesFrom(seriesId: String, from: Long, now: Long)
 }
 
 @Dao
@@ -116,6 +128,18 @@ interface TaskDao {
 
     @Query("UPDATE tasks SET deletedAt = :now, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
+
+    @Query(
+        "SELECT * FROM tasks WHERE title = :title AND dueDateEpochDay = :dueDate " +
+            "ORDER BY CASE WHEN deletedAt IS NULL THEN 0 ELSE 1 END LIMIT 1",
+    )
+    suspend fun findByDueDate(title: String, dueDate: Long): TaskEntity?
+
+    @Query(
+        "UPDATE tasks SET deletedAt = :now, updatedAt = :now, pendingSync = 1 " +
+            "WHERE seriesId = :seriesId AND dueDateEpochDay >= :from AND deletedAt IS NULL",
+    )
+    suspend fun softDeleteSeriesFrom(seriesId: String, from: Long, now: Long)
 }
 
 @Dao
@@ -191,6 +215,12 @@ interface SyncDao {
     @Query("SELECT * FROM categories WHERE pendingSync = 1")
     suspend fun pendingCategories(): List<CategoryEntity>
 
+    @Query("SELECT * FROM events WHERE pendingSync = 1")
+    suspend fun pendingEvents(): List<EventEntity>
+
+    @Query("SELECT * FROM event_participants WHERE eventId = :eventId")
+    suspend fun eventParticipants(eventId: String): List<EventParticipantEntity>
+
     @Query("UPDATE tasks SET revision = :revision, pendingSync = 0 WHERE id = :id")
     suspend fun ackTask(id: String, revision: Long)
 
@@ -205,6 +235,9 @@ interface SyncDao {
 
     @Query("UPDATE categories SET revision = :revision, pendingSync = 0 WHERE id = :id")
     suspend fun ackCategory(id: String, revision: Long)
+
+    @Query("UPDATE events SET revision = :revision, pendingSync = 0 WHERE id = :id")
+    suspend fun ackEvent(id: String, revision: Long)
 
     @Query("SELECT * FROM task_assignees WHERE taskId = :taskId")
     suspend fun assigneesFor(taskId: String): List<TaskAssigneeEntity>
@@ -230,6 +263,15 @@ interface SyncDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategory(category: CategoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEvent(event: EventEntity)
+
+    @Query("DELETE FROM event_participants WHERE eventId = :eventId")
+    suspend fun clearEventParticipants(eventId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addEventParticipants(participants: List<EventParticipantEntity>)
+
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun task(id: String): TaskEntity?
 
@@ -244,6 +286,9 @@ interface SyncDao {
 
     @Query("SELECT * FROM categories WHERE id = :id")
     suspend fun category(id: String): CategoryEntity?
+
+    @Query("SELECT * FROM events WHERE id = :id")
+    suspend fun event(id: String): EventEntity?
 
     @Query("SELECT * FROM sync_state WHERE id = 1")
     suspend fun state(): SyncStateEntity?
@@ -281,6 +326,9 @@ interface SyncDao {
     @Query("UPDATE categories SET pendingSync = 1")
     suspend fun markAllCategories()
 
+    @Query("UPDATE events SET pendingSync = 1")
+    suspend fun markAllEvents()
+
     @Query("UPDATE tasks SET revision = :revision, pendingSync = :pending WHERE id = :id")
     suspend fun setTaskSync(id: String, revision: Long, pending: Boolean)
 
@@ -295,4 +343,7 @@ interface SyncDao {
 
     @Query("UPDATE categories SET revision = :revision, pendingSync = :pending WHERE id = :id")
     suspend fun setCategorySync(id: String, revision: Long, pending: Boolean)
+
+    @Query("UPDATE events SET revision = :revision, pendingSync = :pending WHERE id = :id")
+    suspend fun setEventSync(id: String, revision: Long, pending: Boolean)
 }

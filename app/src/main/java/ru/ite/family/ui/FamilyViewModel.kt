@@ -226,7 +226,14 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun goToMonth(yearMonth: YearMonth) { month.value = yearMonth }
 
     fun saveEvent(event: EventEntity, participantIds: List<String>) {
-        scope.launch { repo.saveEvent(event, participantIds) }
+        scope.launch {
+            if (event.repeatWeekdays != 0 || event.repeatMonthlyDay > 0) {
+                repo.saveEventSeries(event, participantIds)
+            } else {
+                repo.saveEvent(event, participantIds)
+            }
+            scheduleSync()
+        }
     }
 
     fun deleteEvent(id: String) {
@@ -239,7 +246,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveTask(task: TaskEntity, assigneeIds: List<String>) {
         scope.launch {
-            repo.saveTask(task, assigneeIds)
+            if (task.repeatWeekdays != 0 || task.repeatMonthlyDay > 0) {
+                repo.saveTaskSeries(task, assigneeIds)
+            } else {
+                repo.saveTask(task, assigneeIds)
+            }
             scheduleSync()
         }
     }

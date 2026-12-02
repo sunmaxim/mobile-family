@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -244,6 +245,21 @@ private fun TaskEditorDialog(
         mutableStateOf(task?.dueTimeMinutes?.let { LocalTime.of(it / 60, it % 60) })
     }
     var priority by remember(initial) { mutableStateOf(task?.priority ?: "normal") }
+    var repeatType by remember(initial) {
+        mutableStateOf(
+            when {
+                (task?.repeatMonthlyDay ?: 0) > 0 -> "monthly"
+                (task?.repeatWeekdays ?: 0) != 0 -> "weekly"
+                else -> "none"
+            },
+        )
+    }
+    var weekdays by remember(initial) {
+        mutableStateOf(maskToWeekdays(task?.repeatWeekdays ?: 0))
+    }
+    var monthlyDay by remember(initial) {
+        mutableIntStateOf((task?.repeatMonthlyDay ?: 0).takeIf { it > 0 } ?: dueDate.dayOfMonth)
+    }
     val assigneeIds = remember(initial, defaultAssignee) {
         mutableStateOf(
             initial?.assignees?.map { it.id }?.toSet()
@@ -330,6 +346,81 @@ private fun TaskEditorDialog(
                     }
                 }
                 item {
+                    Text("Повтор", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            "none" to "Нет",
+                            "weekly" to "Еженедельно",
+                            "monthly" to "Ежемесячно",
+                        ).forEach { (value, label) ->
+                            FilterChip(
+                                colors = familyFilterChipColors(),
+                                selected = repeatType == value,
+                                onClick = {
+                                    repeatType = value
+                                    if (value != "none") hasDue = true
+                                    if (value == "weekly" && weekdays.isEmpty()) {
+                                        weekdays = setOf(dueDate.dayOfWeek.value)
+                                    }
+                                    if (value == "monthly") monthlyDay = dueDate.dayOfMonth
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+                if (repeatType == "weekly") {
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+                                .forEachIndexed { index, label ->
+                                    val day = index + 1
+                                    FilterChip(
+                                        colors = familyFilterChipColors(),
+                                        selected = day in weekdays,
+                                        onClick = {
+                                            weekdays = if (day in weekdays) {
+                                                weekdays - day
+                                            } else {
+                                                weekdays + day
+                                            }
+                                        },
+                                        label = { Text(label) },
+                                    )
+                                }
+                        }
+                    }
+                }
+                if (repeatType == "monthly") {
+                    item {
+                        FamilyTextField(
+                            value = monthlyDay.toString(),
+                            onValueChange = { value ->
+                                val parsed = value.filter { it.isDigit() }.take(2).toIntOrNull()
+                                if (parsed != null) monthlyDay = parsed.coerceIn(1, 31)
+                            },
+                            label = { Text("День месяца") },
+                            modifier = Modifier.width(160.dp),
+                            singleLine = true,
+                        )
+                    }
+                }
+                if (repeatType != "none") {
+                    item {
+                        Text(
+                            "Вхождения создаются на 6 месяцев вперёд",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                item {
                     Text("Приоритет", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("low" to "Низкий", "normal" to "Обычный", "high" to "Высокий").forEach { (value, label) ->
@@ -394,6 +485,18 @@ private fun TaskEditorDialog(
                                         },
                                         priority = priority,
                                         status = task?.status ?: "open",
+                                        seriesId = task?.seriesId,
+                                        repeatWeekdays = if (repeatType == "weekly") {
+                                            weekdaysToMask(weekdays)
+                                        } else {
+                                            0
+                                        },
+                                        repeatMonthlyDay = if (repeatType == "monthly") monthlyDay else 0,
+                                        repeatUntilEpochDay = if (repeatType != "none") {
+                                            dueDate.plusMonths(6).toEpochDay()
+                                        } else {
+                                            null
+                                        },
                                         createdAt = task?.createdAt ?: System.currentTimeMillis(),
                                         updatedAt = System.currentTimeMillis(),
                                     ),
@@ -441,3 +544,10 @@ private fun TaskEditorDialog(
         )
     }
 }
+
+
+private fun maskToWeekdays(mask: Int): Set<Int> =
+    (1..7).filter { mask and (1 shl (it - 1)) != 0 }.toSet()
+
+private fun weekdaysToMask(days: Set<Int>): Int =
+    days.sumOf { 1 shl (it - 1) }

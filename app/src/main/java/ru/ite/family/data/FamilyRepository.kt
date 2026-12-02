@@ -10,6 +10,9 @@ import ru.ite.family.data.local.ShoppingCardWithItems
 import ru.ite.family.data.local.ShoppingItemEntity
 import ru.ite.family.data.local.TaskEntity
 import ru.ite.family.data.local.TaskWithAssignees
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
@@ -98,9 +101,55 @@ class FamilyRepository(private val db: FamilyDatabase) {
 
     suspend fun saveEvent(event: EventEntity, participantIds: List<String> = emptyList()) {
         eventDao.upsertWithParticipants(
-            event.copy(updatedAt = System.currentTimeMillis()),
+            event.copy(updatedAt = System.currentTimeMillis(), pendingSync = true),
             participantIds,
         )
+    }
+
+    /**
+     * Создаёт/обновляет серию: будущие вхождения пересоздаются по правилу.
+     * Повторяемость хранится в самих событиях (seriesId + правило), отдельной таблицы нет.
+     */
+    suspend fun saveEventSeries(event: EventEntity, participantIds: List<String>) {
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val seriesId = event.seriesId ?: UUID.randomUUID().toString()
+        val startDateTime = Instant.ofEpochMilli(event.startsAt).atZone(zone)
+        val startDate = startDateTime.toLocalDate()
+        val time = startDateTime.toLocalTime()
+        val until = event.repeatUntilEpochDay?.let(LocalDate::ofEpochDay)
+            ?: startDate.plusMonths(6)
+
+        eventDao.softDeleteSeriesFrom(seriesId, event.startsAt, now)
+
+        var date = startDate
+        while (!date.isAfter(until)) {
+            val matches = when {
+                event.repeatMonthlyDay > 0 -> date.dayOfMonth == event.repeatMonthlyDay
+                event.repeatWeekdays != 0 ->
+                    event.repeatWeekdays and (1 shl (date.dayOfWeek.value - 1)) != 0
+                else -> false
+            }
+            if (matches) {
+                val startsAt = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+                val existing = eventDao.findByStart(event.title, startsAt)
+                val base = existing ?: event.copy(id = UUID.randomUUID().toString(), createdAt = now)
+                eventDao.upsertWithParticipants(
+                    base.copy(
+                        startsAt = startsAt,
+                        seriesId = seriesId,
+                        repeatWeekdays = event.repeatWeekdays,
+                        repeatMonthlyDay = event.repeatMonthlyDay,
+                        repeatUntilEpochDay = event.repeatUntilEpochDay,
+                        deletedAt = null,
+                        pendingSync = true,
+                        updatedAt = now,
+                    ),
+                    participantIds,
+                )
+            }
+            date = date.plusDays(1)
+        }
     }
 
     suspend fun setEventStatus(id: String, status: String) {
@@ -113,6 +162,45 @@ class FamilyRepository(private val db: FamilyDatabase) {
 
     suspend fun saveTask(task: TaskEntity, assigneeIds: List<String>) {
         taskDao.upsertWithAssignees(task.copy(updatedAt = System.currentTimeMillis(), pendingSync = true), assigneeIds)
+    }
+
+    /** Серия задач: вхождения на 6 месяцев вперёд, дальше отмечаются как обычные задачи. */
+    suspend fun saveTaskSeries(task: TaskEntity, assigneeIds: List<String>) {
+        val now = System.currentTimeMillis()
+        val seriesId = task.seriesId ?: UUID.randomUUID().toString()
+        val startDate = task.dueDateEpochDay?.let { LocalDate.ofEpochDay(it) } ?: LocalDate.now()
+        val until = task.repeatUntilEpochDay?.let { LocalDate.ofEpochDay(it) }
+            ?: startDate.plusMonths(6)
+
+        taskDao.softDeleteSeriesFrom(seriesId, startDate.toEpochDay(), now)
+
+        var date = startDate
+        while (!date.isAfter(until)) {
+            val matches = when {
+                task.repeatMonthlyDay > 0 -> date.dayOfMonth == task.repeatMonthlyDay
+                task.repeatWeekdays != 0 ->
+                    task.repeatWeekdays and (1 shl (date.dayOfWeek.value - 1)) != 0
+                else -> false
+            }
+            if (matches) {
+                val existing = taskDao.findByDueDate(task.title, date.toEpochDay())
+                val base = existing ?: task.copy(id = UUID.randomUUID().toString(), createdAt = now)
+                taskDao.upsertWithAssignees(
+                    base.copy(
+                        dueDateEpochDay = date.toEpochDay(),
+                        seriesId = seriesId,
+                        repeatWeekdays = task.repeatWeekdays,
+                        repeatMonthlyDay = task.repeatMonthlyDay,
+                        repeatUntilEpochDay = task.repeatUntilEpochDay,
+                        deletedAt = null,
+                        pendingSync = true,
+                        updatedAt = now,
+                    ),
+                    assigneeIds,
+                )
+            }
+            date = date.plusDays(1)
+        }
     }
 
     suspend fun setTaskDone(id: String, done: Boolean) {

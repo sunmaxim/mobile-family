@@ -43,7 +43,7 @@ fun SetupScreen(
     joining: Boolean = false,
     joinError: String? = null,
 ) {
-    val adults = remember { mutableStateListOf("Максим", "Настя") }
+    val adults = remember { mutableStateListOf<String>() }
     val children = remember { mutableStateListOf<String>() }
     var mode by remember { mutableStateOf("create") }
     var joinName by remember { mutableStateOf("") }
@@ -68,6 +68,11 @@ fun SetupScreen(
                 Text(
                     "Новая семья на этом телефоне или подключение к уже созданной на сервере.",
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "Список пуст: добавьте взрослых сами или подключите сервер — имена придут из семьи.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

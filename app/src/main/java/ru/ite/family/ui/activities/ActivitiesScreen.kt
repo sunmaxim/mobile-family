@@ -343,6 +343,21 @@ private fun EventEditorDialog(
         mutableStateOf(minutes !in listOf(30, 60, 90, 120, 180))
     }
     var allDay by remember(initial) { mutableStateOf(event?.allDay ?: false) }
+    var repeatType by remember(initial) {
+        mutableStateOf(
+            when {
+                (event?.repeatMonthlyDay ?: 0) > 0 -> "monthly"
+                (event?.repeatWeekdays ?: 0) != 0 -> "weekly"
+                else -> "none"
+            },
+        )
+    }
+    var weekdays by remember(initial) {
+        mutableStateOf(maskToWeekdays(event?.repeatWeekdays ?: 0))
+    }
+    var monthlyDay by remember(initial) {
+        mutableIntStateOf((event?.repeatMonthlyDay ?: 0).takeIf { it > 0 } ?: startDate.dayOfMonth)
+    }
     var place by remember(initial) { mutableStateOf(event?.placeName.orEmpty()) }
     var address by remember(initial) { mutableStateOf(event?.address.orEmpty()) }
     var note by remember(initial) { mutableStateOf(event?.note.orEmpty()) }
@@ -499,6 +514,80 @@ private fun EventEditorDialog(
                     }
                 }
                 item {
+                    Text("Повтор", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            "none" to "Нет",
+                            "weekly" to "Еженедельно",
+                            "monthly" to "Ежемесячно",
+                        ).forEach { (value, label) ->
+                            FilterChip(
+                                colors = familyFilterChipColors(),
+                                selected = repeatType == value,
+                                onClick = {
+                                    repeatType = value
+                                    if (value == "weekly" && weekdays.isEmpty()) {
+                                        weekdays = setOf(date.dayOfWeek.value)
+                                    }
+                                    if (value == "monthly") monthlyDay = date.dayOfMonth
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
+                if (repeatType == "weekly") {
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+                                .forEachIndexed { index, label ->
+                                    val day = index + 1
+                                    FilterChip(
+                                        colors = familyFilterChipColors(),
+                                        selected = day in weekdays,
+                                        onClick = {
+                                            weekdays = if (day in weekdays) {
+                                                weekdays - day
+                                            } else {
+                                                weekdays + day
+                                            }
+                                        },
+                                        label = { Text(label) },
+                                    )
+                                }
+                        }
+                    }
+                }
+                if (repeatType == "monthly") {
+                    item {
+                        FamilyTextField(
+                            value = monthlyDay.toString(),
+                            onValueChange = { value ->
+                                val parsed = value.filter { it.isDigit() }.take(2).toIntOrNull()
+                                if (parsed != null) monthlyDay = parsed.coerceIn(1, 31)
+                            },
+                            label = { Text("День месяца") },
+                            modifier = Modifier.width(160.dp),
+                            singleLine = true,
+                        )
+                    }
+                }
+                if (repeatType != "none") {
+                    item {
+                        Text(
+                            "Вхождения создаются на 6 месяцев вперёд",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                item {
                     FamilyTextField(
                         value = place,
                         onValueChange = { place = it },
@@ -568,6 +657,18 @@ private fun EventEditorDialog(
                                         allDay = allDay,
                                         note = note.trim(),
                                         status = event?.status ?: "planned",
+                                        seriesId = event?.seriesId,
+                                        repeatWeekdays = if (repeatType == "weekly") {
+                                            weekdaysToMask(weekdays)
+                                        } else {
+                                            0
+                                        },
+                                        repeatMonthlyDay = if (repeatType == "monthly") monthlyDay else 0,
+                                        repeatUntilEpochDay = if (repeatType != "none") {
+                                            date.plusMonths(6).toEpochDay()
+                                        } else {
+                                            null
+                                        },
                                         createdAt = event?.createdAt ?: System.currentTimeMillis(),
                                         updatedAt = System.currentTimeMillis(),
                                     ),
@@ -615,3 +716,10 @@ private fun EventEditorDialog(
         )
     }
 }
+
+
+private fun maskToWeekdays(mask: Int): Set<Int> =
+    (1..7).filter { mask and (1 shl (it - 1)) != 0 }.toSet()
+
+private fun weekdaysToMask(days: Set<Int>): Int =
+    days.sumOf { 1 shl (it - 1) }

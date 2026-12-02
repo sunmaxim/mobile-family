@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncStateEntity::class,
         SyncConflictEntity::class,
     ],
-    version = 3,
+    version = 6,
     exportSchema = false,
 )
 abstract class FamilyDatabase : RoomDatabase() {
@@ -72,6 +72,40 @@ abstract class FamilyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // События появились в синке после первого подключения к серверу:
+                // один раз помечаем существующие, чтобы выгрузить их на сервер.
+                db.execSQL("UPDATE events SET pendingSync = 1")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `events` ADD COLUMN `seriesId` TEXT")
+                db.execSQL(
+                    "ALTER TABLE `events` ADD COLUMN `repeatWeekdays` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `events` ADD COLUMN `repeatMonthlyDay` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL("ALTER TABLE `events` ADD COLUMN `repeatUntilEpochDay` INTEGER")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `seriesId` TEXT")
+                db.execSQL(
+                    "ALTER TABLE `tasks` ADD COLUMN `repeatWeekdays` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `tasks` ADD COLUMN `repeatMonthlyDay` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `repeatUntilEpochDay` INTEGER")
+            }
+        }
+
         fun get(context: Context): FamilyDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -79,7 +113,7 @@ abstract class FamilyDatabase : RoomDatabase() {
                     FamilyDatabase::class.java,
                     "family.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { instance = it }
             }

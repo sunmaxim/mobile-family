@@ -1,6 +1,5 @@
 package ru.ite.family.ui.family
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -76,6 +75,11 @@ fun FamilyDialog(vm: FamilyViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    "Этот телефон: ${members.orEmpty().firstOrNull { it.id == currentId }?.name ?: "—"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
                 Spacer(Modifier.height(8.dp))
 
                 SyncSection(vm)
@@ -85,9 +89,6 @@ fun FamilyDialog(vm: FamilyViewModel, onDismiss: () -> Unit) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = member.kind == "adult") {
-                                    vm.selectMember(member.id)
-                                }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -107,8 +108,10 @@ fun FamilyDialog(vm: FamilyViewModel, onDismiss: () -> Unit) {
                             IconButton(onClick = { editMember = member }) {
                                 Icon(Icons.Default.Edit, contentDescription = "Переименовать")
                             }
-                            IconButton(onClick = { deleteMember = member }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                            if (member.id != currentId) {
+                                IconButton(onClick = { deleteMember = member }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                                }
                             }
                         }
                     }
