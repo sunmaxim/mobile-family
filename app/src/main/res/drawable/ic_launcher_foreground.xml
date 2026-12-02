@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Иконка по референсу: дом с тёплой крышей, звезда и семья в сердце.
+     Всё содержимое держим в безопасной зоне adaptive-иконки (радиус ≤ 33 от центра). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Дом -->
+    <path
+        android:fillColor="#F6D35C"
+        android:pathData="M41,44 L67,44 A5,5 0 0 1 72,49 L72,75 A5,5 0 0 1 67,80 L41,80 A5,5 0 0 1 36,75 L36,49 A5,5 0 0 1 41,44 Z" />
+
+    <!-- Звезда -->
+    <path
+        android:fillColor="#F0992F"
+        android:pathData="M54,45.3 L55.29,48.72 L58.95,48.89 L56.09,51.18 L57.06,54.71 L54,52.7 L50.94,54.71 L51.91,51.18 L49.05,48.89 L52.71,48.72 Z" />
+
+    <!-- Сердце -->
+    <path
+        android:fillColor="#D4554A"
+        android:pathData="M54,79 C45,72.8 40,67.5 40,62.2 C40,57.8 43.2,55.5 46.6,55.5 C49.8,55.5 52.2,57.7 54,60.2 C55.8,57.7 58.2,55.5 61.4,55.5 C64.8,55.5 68,57.8 68,62.2 C68,67.5 63,72.8 54,79 Z" />
+
+    <!-- Фигуры: две головы и два плеча -->
+    <path
+        android:fillColor="#F6D35C"
+        android:pathData="M48.5,64.5 m-3.2,0 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0" />
+    <path
+        android:fillColor="#F6D35C"
+        android:pathData="M59.5,64.5 m-3.2,0 a3.2,3.2 0 1,0 6.4,0 a3.2,3.2 0 1,0 -6.4,0" />
+    <path
+        android:fillColor="#F6D35C"
+        android:pathData="M45,76.5 C45,71.4 47.2,68.2 49.8,68.2 C52.4,68.2 53,71.4 53,76.5 Z" />
+    <path
+        android:fillColor="#F6D35C"
+        android:pathData="M55,76.5 C55,71.4 55.6,68.2 58.2,68.2 C60.8,68.2 63,71.4 63,76.5 Z" />
+
+    <!-- Крыша поверх дома -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29,55 L54,30 L79,55"
+        android:strokeColor="#F0A63C"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

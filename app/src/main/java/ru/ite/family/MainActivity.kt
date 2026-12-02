@@ -1,0 +1,256 @@
+package ru.ite.family
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import java.time.LocalDate
+import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.activities.ActivitiesScreen
+import ru.ite.family.ui.family.FamilyDialog
+import ru.ite.family.ui.setup.SetupScreen
+import ru.ite.family.ui.shopping.ShoppingCardScreen
+import ru.ite.family.ui.shopping.ShoppingScreen
+import ru.ite.family.ui.tasks.TasksScreen
+import ru.ite.family.ui.theme.FamilyTheme
+import ru.ite.family.ui.today.TodayScreen
+
+private object Dest {
+    const val TODAY = "today"
+    const val ACTIVITIES = "activities"
+    const val TASKS = "tasks"
+    const val SHOPPING = "shopping"
+    const val CARD = "card/{cardId}"
+    fun card(id: String) = "card/$id"
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            FamilyTheme {
+                val vm: FamilyViewModel = viewModel()
+                val members by vm.members.collectAsState()
+                when {
+                    members == null -> LoadingScreen()
+                    members.isNullOrEmpty() -> {
+                        val joining by vm.syncing.collectAsState()
+                        val joinError by vm.syncMessage.collectAsState()
+                        SetupScreen(
+                            onSave = { adults, children -> vm.createFamily(adults, children) },
+                            onJoin = { name, url, code -> vm.joinFamily(name, url, code) },
+                            joining = joining,
+                            joinError = joinError,
+                        )
+                    }
+                    else -> FamilyRoot(vm)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadingScreen() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun FamilyRoot(vm: FamilyViewModel) {
+    val nav = rememberNavController()
+    val backStackEntry by nav.currentBackStackEntryAsState()
+    val route = backStackEntry?.destination?.route
+    var showFamily by remember { mutableStateOf(false) }
+    var pendingCreate by remember { mutableStateOf<String?>(null) }
+    val topLevel = setOf(Dest.TODAY, Dest.ACTIVITIES, Dest.TASKS, Dest.SHOPPING)
+    val todayEvents by vm.todayEvents.collectAsState()
+    val tasks by vm.tasks.collectAsState()
+    val cards by vm.cards.collectAsState()
+    val today = LocalDate.now()
+    val activitiesBadge = todayEvents.count { it.event.status == "planned" }
+    val tasksBadge = tasks.count {
+        it.task.status == "open" && it.task.dueDateEpochDay == today.toEpochDay()
+    }
+    val shoppingBadge = cards.count { it.card.status == "active" }
+    val navColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Scaffold(
+        bottomBar = {
+            if (route in topLevel) {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = route == Dest.TODAY,
+                        onClick = { nav.navigateToTop(Dest.TODAY) },
+                        icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                        label = { Text("Сегодня") },
+                        colors = navColors,
+                    )
+                    NavigationBarItem(
+                        selected = route == Dest.ACTIVITIES,
+                        onClick = { nav.navigateToTop(Dest.ACTIVITIES) },
+                        icon = {
+                            NavBadge(activitiesBadge) {
+                                Icon(Icons.Default.Event, contentDescription = null)
+                            }
+                        },
+                        label = { Text("Активности") },
+                        colors = navColors,
+                    )
+                    NavigationBarItem(
+                        selected = route == Dest.TASKS,
+                        onClick = { nav.navigateToTop(Dest.TASKS) },
+                        icon = {
+                            NavBadge(tasksBadge) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null)
+                            }
+                        },
+                        label = { Text("Задачи") },
+                        colors = navColors,
+                    )
+                    NavigationBarItem(
+                        selected = route == Dest.SHOPPING,
+                        onClick = { nav.navigateToTop(Dest.SHOPPING) },
+                        icon = {
+                            NavBadge(shoppingBadge) {
+                                Icon(Icons.Default.ShoppingCart, contentDescription = null)
+                            }
+                        },
+                        label = { Text("Покупки") },
+                        colors = navColors,
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        NavHost(
+            navController = nav,
+            startDestination = Dest.TODAY,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            composable(Dest.TODAY) {
+                TodayScreen(
+                    vm = vm,
+                    onOpenActivities = { nav.navigateToTop(Dest.ACTIVITIES) },
+                    onOpenTasks = { nav.navigateToTop(Dest.TASKS) },
+                    onOpenShopping = { nav.navigateToTop(Dest.SHOPPING) },
+                    onOpenFamily = { showFamily = true },
+                    onCreate = { target ->
+                        pendingCreate = target
+                        nav.navigateToTop(
+                            when (target) {
+                                "event" -> Dest.ACTIVITIES
+                                "task" -> Dest.TASKS
+                                else -> Dest.SHOPPING
+                            }
+                        )
+                    },
+                )
+            }
+            composable(Dest.ACTIVITIES) {
+                ActivitiesScreen(
+                    vm = vm,
+                    startCreate = pendingCreate == "event",
+                    onCreateHandled = { pendingCreate = null },
+                )
+            }
+            composable(Dest.TASKS) {
+                TasksScreen(
+                    vm = vm,
+                    startCreate = pendingCreate == "task",
+                    onCreateHandled = { pendingCreate = null },
+                )
+            }
+            composable(Dest.SHOPPING) {
+                ShoppingScreen(
+                    vm = vm,
+                    onOpenCard = { id -> nav.navigate(Dest.card(id)) },
+                    startCreate = pendingCreate == "shopping",
+                    onCreateHandled = { pendingCreate = null },
+                )
+            }
+            composable(Dest.CARD) { entry ->
+                val cardId = entry.arguments?.getString("cardId").orEmpty()
+                ShoppingCardScreen(vm, cardId, onBack = { nav.popBackStack() })
+            }
+        }
+    }
+
+    if (showFamily) {
+        FamilyDialog(vm, onDismiss = { showFamily = false })
+    }
+}
+
+private fun androidx.navigation.NavHostController.navigateToTop(route: String) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+/**
+ * Бейдж-счётчик на иконке нижней навигации. Цвет — тот же синий акцент,
+ * красный Material по умолчанию добавил бы третий цвет.
+ */
+@Composable
+private fun NavBadge(count: Int, icon: @Composable () -> Unit) {
+    if (count <= 0) {
+        icon()
+        return
+    }
+    BadgedBox(
+        badge = {
+            Badge(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ) {
+                Text(if (count > 99) "99+" else count.toString())
+            }
+        },
+    ) {
+        icon()
+    }
+}

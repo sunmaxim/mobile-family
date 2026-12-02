@@ -1,0 +1,133 @@
+package ru.ite.family.data.sync
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+@Serializable
+data class FamilyDto(
+    val id: String,
+    val name: String = "Семья",
+)
+
+@Serializable
+data class MemberDto(
+    val id: String,
+    val name: String,
+    val kind: String = "adult",
+    val color: String = "#2563EB",
+    val avatar: String? = null,
+)
+
+@Serializable
+data class CategoryDto(
+    val id: String,
+    val name: String,
+    val icon: String = "",
+    val color: String = "#2563EB",
+    val position: Int = 0,
+)
+
+@Serializable
+data class TaskDto(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    @SerialName("due_date") val dueDate: String? = null,
+    @SerialName("due_time") val dueTime: String? = null,
+    val priority: String = "normal",
+    val status: String = "open",
+    @SerialName("assignee_ids") val assigneeIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class CardDto(
+    val id: String,
+    val title: String,
+    val status: String = "active",
+    @SerialName("archived_at") val archivedAt: String? = null,
+)
+
+@Serializable
+data class ItemDto(
+    val id: String,
+    @SerialName("card_id") val cardId: String,
+    val title: String,
+    val checked: Boolean = false,
+    @SerialName("checked_at") val checkedAt: String? = null,
+    val position: Int = 0,
+)
+
+@Serializable
+data class ChangeDto(
+    val entity: String,
+    @SerialName("entity_id") val entityId: String,
+    val op: String = "update",
+    @SerialName("base_revision") val baseRevision: Long? = null,
+    val revision: Long = 0,
+    val data: JsonElement? = null,
+)
+
+@Serializable
+data class PushRequest(
+    val changes: List<ChangeDto>,
+)
+
+@Serializable
+data class AppliedChange(
+    val entity: String,
+    @SerialName("entity_id") val entityId: String,
+    val revision: Long,
+)
+
+@Serializable
+data class ServerConflict(
+    val entity: String,
+    @SerialName("entity_id") val entityId: String,
+    val server: JsonElement? = null,
+    val revision: Long = 0,
+)
+
+@Serializable
+data class PushResponse(
+    val applied: List<AppliedChange> = emptyList(),
+    val conflicts: List<ServerConflict> = emptyList(),
+    val cursor: Long = 0,
+)
+
+@Serializable
+data class PullResponse(
+    val changes: List<ChangeDto> = emptyList(),
+    val cursor: Long = 0,
+    @SerialName("has_more") val hasMore: Boolean = false,
+)
+
+@Serializable
+data class JoinMember(
+    val id: String,
+    val name: String,
+    val kind: String = "adult",
+    val color: String = "#2563EB",
+)
+
+@Serializable
+data class JoinRequest(
+    @SerialName("invite_code") val inviteCode: String,
+    @SerialName("device_name") val deviceName: String = "Android",
+    val member: JoinMember? = null,
+    @SerialName("existing_member_id") val existingMemberId: String? = null,
+)
+
+@Serializable
+data class JoinResponse(
+    val token: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("member_id") val memberId: String,
+    val cursor: Long = 0,
+    val family: FamilyDto,
+    val members: List<MemberDto> = emptyList(),
+    val categories: List<CategoryDto> = emptyList(),
+    val tasks: List<TaskDto> = emptyList(),
+    val cards: List<CardDto> = emptyList(),
+    val items: List<ItemDto> = emptyList(),
+)
