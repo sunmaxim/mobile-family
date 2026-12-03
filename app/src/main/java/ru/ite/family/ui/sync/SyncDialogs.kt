@@ -12,6 +12,15 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +49,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import ru.ite.family.data.local.SyncConflictEntity
 import ru.ite.family.data.sync.ConflictDiff
+import androidx.compose.material3.RadioButton
+import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 
@@ -51,6 +62,7 @@ fun SyncSection(vm: FamilyViewModel) {
     val syncing by vm.syncing.collectAsState()
     val conflicts by vm.conflictCount.collectAsState()
     val message by vm.syncMessage.collectAsState()
+    val online by vm.serverOnline.collectAsState()
     var showConnect by remember { mutableStateOf(false) }
     var showConflicts by remember { mutableStateOf(false) }
 
@@ -62,11 +74,51 @@ fun SyncSection(vm: FamilyViewModel) {
         )
         Button(onClick = { showConnect = true }) { Text("Подключить сервер") }
     } else {
-        Text(
-            state?.serverUrl.orEmpty(),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // Адрес, значок связи и синхронизация — в одной строке: текст «сервер доступен»
+        // избыточен, значка и кнопки-иконки хватает.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                state?.serverUrl.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = when (online) {
+                    true -> Icons.Default.CloudDone
+                    false -> Icons.Default.CloudOff
+                    null -> Icons.Default.Cloud
+                },
+                contentDescription = when (online) {
+                    true -> "Сервер доступен"
+                    false -> "Сервер недоступен — правки уйдут, когда связь появится"
+                    null -> "Связь с сервером ещё не проверена"
+                },
+                tint = when (online) {
+                    true -> MaterialTheme.colorScheme.secondary
+                    false -> MaterialTheme.colorScheme.error
+                    null -> MaterialTheme.colorScheme.outline
+                },
+                modifier = Modifier.size(20.dp),
+            )
+            IconButton(onClick = { vm.syncNow() }, enabled = !syncing) {
+                if (syncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.Sync,
+                        contentDescription = "Синхронизировать",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
         val errorText = message?.takeIf {
             !it.startsWith("Синхронизировано") && !it.startsWith("Есть конфликты")
         }
@@ -87,24 +139,9 @@ fun SyncSection(vm: FamilyViewModel) {
                 MaterialTheme.colorScheme.onSurface
             },
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Button(enabled = !syncing, onClick = { vm.syncNow() }) {
-                if (syncing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.width(18.dp).height(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text("Синхронизировать")
-            }
-            if (conflicts > 0) {
-                TextButton(onClick = { showConflicts = true }) {
-                    Text("Разобрать · $conflicts")
-                }
+        if (conflicts > 0) {
+            TextButton(onClick = { showConflicts = true }) {
+                Text("Разобрать · $conflicts")
             }
         }
     }
@@ -112,8 +149,19 @@ fun SyncSection(vm: FamilyViewModel) {
     if (showConnect) {
         ServerConnectDialog(
             initialUrl = state?.serverUrl?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER,
-            onDismiss = { showConnect = false },
+            peek = vm.joinPeek.collectAsState().value,
+            peeking = vm.peeking.collectAsState().value,
+            peekError = message?.takeIf {
+                !it.startsWith("Синхронизировано") && !it.startsWith("Есть конфликты")
+            },
+            onPeek = { url, code -> vm.peekServer(url, code) },
+            onResetPeek = { vm.resetServerPeek() },
             onConnect = { url, code -> vm.connectServer(url, code) },
+            onConnectAs = { url, code, memberId -> vm.connectServerAs(url, code, memberId) },
+            onDismiss = {
+                showConnect = false
+                vm.resetServerPeek()
+            },
         )
     }
     if (showConflicts) {
@@ -139,48 +187,143 @@ private fun syncTimeLabel(millis: Long): String {
 @Composable
 fun ServerConnectDialog(
     initialUrl: String,
-    onDismiss: () -> Unit,
+    peek: PeekResponse?,
+    peeking: Boolean,
+    peekError: String?,
+    onPeek: (String, String) -> Unit,
+    onResetPeek: () -> Unit,
     onConnect: (String, String) -> Unit,
+    onConnectAs: (String, String, String) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     var url by remember { mutableStateOf(initialUrl) }
     var code by remember { mutableStateOf("") }
+    // Выбор делается явно: подставлять первого взрослого нельзя — так телефон
+    // жены привязывался к «Максиму» и появлялись дубли участников.
+    var selectedMemberId by remember { mutableStateOf<String?>(null) }
+    var asNewMember by remember { mutableStateOf(false) }
+    val adults = peek?.members.orEmpty().filter { it.kind == "adult" }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Подключить сервер") },
+        title = {
+            Text(if (peek == null) "Подключить сервер" else "Кто вы в этой семье?")
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FamilyTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("Адрес сервера") },
-                    placeholder = { Text("http://адрес:8790") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FamilyTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    label = { Text("Код приглашения") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "Код показывает сервер. Локальные задачи и покупки уедут на сервер.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (peek == null) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FamilyTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text("Адрес сервера") },
+                        placeholder = { Text("http://адрес:8790") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FamilyTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        label = { Text("Код приглашения") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Код показывает сервер. Локальные задачи и покупки уедут на сервер.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (peekError != null) {
+                        Text(
+                            peekError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Выберите себя — телефон привяжется к вашему участнику, а данные " +
+                            "с телефона загрузятся в семью. Если вы здесь впервые — «я новый».",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    adults.forEach { member ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    selectedMemberId = member.id
+                                    asNewMember = false
+                                }
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selectedMemberId == member.id && !asNewMember,
+                                onClick = {
+                                    selectedMemberId = member.id
+                                    asNewMember = false
+                                },
+                            )
+                            Text(member.name, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                selectedMemberId = null
+                                asNewMember = true
+                            }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = asNewMember,
+                            onClick = {
+                                selectedMemberId = null
+                                asNewMember = true
+                            },
+                        )
+                        Text(
+                            "Я новый участник",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(
-                enabled = url.isNotBlank() && code.isNotBlank(),
-                onClick = {
-                    onConnect(url, code)
-                    onDismiss()
-                },
-            ) { Text("Подключить") }
+            if (peek == null) {
+                TextButton(
+                    enabled = url.isNotBlank() && code.isNotBlank() && !peeking,
+                    onClick = { onPeek(url, code) },
+                ) { Text(if (peeking) "Ищу семью…" else "Далее") }
+            } else {
+                TextButton(
+                    enabled = asNewMember || selectedMemberId != null,
+                    onClick = {
+                        val memberId = selectedMemberId
+                        if (asNewMember || memberId == null) {
+                            onConnect(url, code)
+                        } else {
+                            onConnectAs(url, code, memberId)
+                        }
+                        onDismiss()
+                    },
+                ) { Text("Подключить") }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = {
+            if (peek == null) {
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            } else {
+                TextButton(onClick = onResetPeek) { Text("Назад") }
+            }
+        },
     )
 }
 

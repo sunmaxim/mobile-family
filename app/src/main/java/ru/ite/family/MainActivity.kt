@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -41,8 +44,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -51,7 +57,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.lock.LockScreen
 import ru.ite.family.ui.activities.ActivitiesScreen
 import ru.ite.family.ui.settings.SettingsScreen
 import ru.ite.family.ui.setup.SetupScreen
@@ -73,9 +81,20 @@ private object Dest {
     fun card(id: String) = "card/$id"
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    /** Приложение ушло в фон/вернулось: после паузы показываем блокировку. */
+    private val processLifecycle = object : DefaultLifecycleObserver {
+        override fun onStop(owner: LifecycleOwner) {
+            (application as FamilyApp).container.onBackground()
+        }
+
+        override fun onStart(owner: LifecycleOwner) {
+            (application as FamilyApp).container.onForeground()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,12 +105,26 @@ class MainActivity : ComponentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         enableEdgeToEdge()
+        ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycle)
         setContent {
             val vm: FamilyViewModel = viewModel()
             val themeMode by vm.themeMode.collectAsState()
             FamilyTheme(darkTheme = themeMode.isDark(isSystemInDarkTheme())) {
+                val locked by vm.locked.collectAsState()
                 val members by vm.members.collectAsState()
-                when {
+                if (locked) {
+                    val currentId by vm.currentMemberId.collectAsState()
+                    val biometricOn by vm.biometricEnabled.collectAsState()
+                    LockScreen(
+                        member = members?.firstOrNull { it.id == currentId },
+                        biometricAvailable = biometricOn && canUseBiometrics(),
+                        attemptsLeft = { vm.lockAttemptsLeft() },
+                        blockedUntil = { vm.lockBlockedUntil() },
+                        onTryPin = { vm.verifyLockPin(it) },
+                        onUnlock = { vm.unlockApp() },
+                        onBiometric = { promptBiometric { vm.unlockApp() } },
+                    )
+                } else when {
                     members == null -> LoadingScreen()
                     members.isNullOrEmpty() -> {
                         val joining by vm.syncing.collectAsState()
@@ -116,6 +149,40 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onDestroy() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(processLifecycle)
+        super.onDestroy()
+    }
+
+    private fun canUseBiometrics(): Boolean =
+        BiometricManager.from(this)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+
+    private fun promptBiometric(onSuccess: () -> Unit) {
+        if (!canUseBiometrics()) return
+        runCatching {
+            val prompt = BiometricPrompt(
+                this,
+                ContextCompat.getMainExecutor(this),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult,
+                    ) {
+                        onSuccess()
+                    }
+                },
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Семья")
+                .setSubtitle("Подтвердите личность")
+                .setNegativeButtonText("Использовать PIN")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .build()
+            prompt.authenticate(info)
+        }
+    }
 }
 
 @Composable
@@ -138,12 +205,31 @@ private fun FamilyRoot(vm: FamilyViewModel) {
     // Открыли приложение или вернулись в него — сразу тянем изменения,
     // не дожидаясь 15-минутного worker'а. Повторы гасит throttle во ViewModel.
     LaunchedEffect(Unit) { vm.syncOnResume() }
+    // Индикатор связи: проверяем сервер, пока приложение открыто.
+    LaunchedEffect(Unit) {
+        while (true) {
+            vm.refreshServerStatus()
+            delay(30_000)
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) vm.syncOnResume()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Телефон подключён, а его участника в семье нет (удалили на другом телефоне):
+    // без выбора приложение подставило бы первого взрослого.
+    val memberPickNeeded by vm.needsMemberPick.collectAsState()
+    val familyMembers by vm.members.collectAsState()
+    if (memberPickNeeded) {
+        ru.ite.family.ui.components.MemberPickDialog(
+            adults = familyMembers.orEmpty()
+                .filter { it.kind == "adult" && it.deletedAt == null },
+            onPick = { vm.bindSelf(it) },
+        )
     }
 
     val backStackEntry by nav.currentBackStackEntryAsState()

@@ -2,6 +2,7 @@ package ru.ite.family.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.biometric.BiometricManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,8 +55,11 @@ import androidx.compose.ui.unit.dp
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.ConfirmDialog
+import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.MemberAvatar
+import ru.ite.family.ui.lock.PinSetupDialog
+import ru.ite.family.ui.lock.PinVerifyDialog
 import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.sync.SyncSection
 import ru.ite.family.ui.theme.ThemeMode
@@ -69,6 +73,14 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
         }.getOrNull() ?: "—"
     }
     val themeMode by vm.themeMode.collectAsState()
+    val lockEnabled by vm.lockEnabled.collectAsState()
+    val biometricEnabled by vm.biometricEnabled.collectAsState()
+    val biometricAvailable = remember(context) {
+        BiometricManager.from(context)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+            BiometricManager.BIOMETRIC_SUCCESS
+    }
+    var lockFlow by remember { mutableStateOf<LockFlow?>(null) }
     val syncState by vm.syncState.collectAsState()
     val members by vm.members.collectAsState()
     val currentId by vm.currentMemberId.collectAsState()
@@ -258,10 +270,61 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Защита приложения", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (lockEnabled) {
+                                    "PIN или биометрия при открытии"
+                                } else {
+                                    "Спросить PIN при открытии"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FamilySwitch(
+                            checked = lockEnabled,
+                            onCheckedChange = { on ->
+                                lockFlow = if (on) LockFlow.SETUP else LockFlow.DISABLE
+                            },
+                        )
+                    }
+                    if (lockEnabled) {
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Разблокировка по биометрии")
+                                Text(
+                                    if (biometricAvailable) {
+                                        "Отпечаток или лицо телефона"
+                                    } else {
+                                        "Биометрия не настроена в системе"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FamilySwitch(
+                                checked = biometricEnabled,
+                                enabled = biometricAvailable,
+                                onCheckedChange = { vm.setLockBiometric(it) },
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { lockFlow = LockFlow.CHANGE_VERIFY }) {
+                                Text("Сменить PIN")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { vm.lockAppNow() }) {
+                                Text("Заблокировать")
+                            }
+                        }
+                    } else {
                         Text(
-                            "PIN и биометрия — на этапе 5",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "PIN хранится только на этом телефоне и на сервер не передаётся.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
                 }
@@ -354,6 +417,39 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
             onDismiss = { deleteMember = null },
         )
     }
+
+    when (lockFlow) {
+        LockFlow.SETUP -> PinSetupDialog(
+            onDismiss = { lockFlow = null },
+            onConfirm = { pin ->
+                vm.setLockPin(pin)
+                lockFlow = null
+            },
+        )
+        LockFlow.CHANGE_VERIFY -> PinVerifyDialog(
+            title = "Сменить PIN",
+            onDismiss = { lockFlow = null },
+            onVerify = { vm.verifyLockPin(it) },
+            onSuccess = { lockFlow = LockFlow.CHANGE_NEW },
+        )
+        LockFlow.CHANGE_NEW -> PinSetupDialog(
+            onDismiss = { lockFlow = null },
+            onConfirm = { pin ->
+                vm.setLockPin(pin)
+                lockFlow = null
+            },
+        )
+        LockFlow.DISABLE -> PinVerifyDialog(
+            title = "Выключить защиту",
+            onDismiss = { lockFlow = null },
+            onVerify = { vm.verifyLockPin(it) },
+            onSuccess = {
+                vm.disableLock()
+                lockFlow = null
+            },
+        )
+        null -> Unit
+    }
 }
 
 @Composable
@@ -444,3 +540,5 @@ private fun ThemeMode.label(): String = when (this) {
     ThemeMode.LIGHT -> "Светлая"
     ThemeMode.DARK -> "Тёмная"
 }
+
+private enum class LockFlow { SETUP, CHANGE_VERIFY, CHANGE_NEW, DISABLE }

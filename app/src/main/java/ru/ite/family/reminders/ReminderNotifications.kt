@@ -21,7 +21,7 @@ object ReminderNotifications {
     const val CHANNEL_ID = "family-reminders"
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        // minSdk 26 — каналы уведомлений есть всегда.
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,

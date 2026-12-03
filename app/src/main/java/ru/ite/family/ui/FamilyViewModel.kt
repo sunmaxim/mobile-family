@@ -88,6 +88,13 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private val _syncState = MutableStateFlow<SyncStateEntity?>(null)
     val syncState: StateFlow<SyncStateEntity?> = _syncState
 
+    /** Сервер отвечает на health: null — не проверено, true/false — доступен/нет. */
+    val serverOnline: StateFlow<Boolean?> = container.serverOnline
+
+    fun refreshServerStatus() {
+        scope.launch { container.refreshServerStatus() }
+    }
+
     private val _joinPeek = MutableStateFlow<PeekResponse?>(null)
     val joinPeek: StateFlow<PeekResponse?> = _joinPeek
 
@@ -105,6 +112,36 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     val currentMember: StateFlow<MemberEntity?> = combine(currentMemberId, members) { id, list ->
         list?.firstOrNull { it.id == id } ?: list?.firstOrNull { it.kind == "adult" }
     }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * Телефон подключён к серверу, но его участника в семье больше нет
+     * (удалили на другом телефоне) — надо дать выбрать себя, иначе приложение
+     * подставит первого взрослого в списке.
+     */
+    val needsMemberPick: StateFlow<Boolean> =
+        combine(currentMemberId, members, _syncState) { id, list, state ->
+            val ids = list.orEmpty().filter { it.deletedAt == null }.map { it.id }
+            needsMemberPick(id, ids, connected = !state?.serverUrl.isNullOrBlank())
+        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Выбрать себя и перепривязать к этому участнику устройство на сервере. */
+    fun bindSelf(memberId: String) {
+        selectMember(memberId)
+        if (!sync.isConnected()) return
+        container.setPendingRebindMemberId(memberId)
+        scope.launch { rebindIfPending() }
+    }
+
+    /** Привязка могла не пройти без сети — повторяем при следующем запуске. */
+    private suspend fun rebindIfPending() {
+        val memberId = container.pendingRebindMemberId() ?: return
+        if (!sync.isConnected()) return
+        runCatching { sync.rebindMember(memberId) }
+            .onSuccess { container.setPendingRebindMemberId(null) }
+            .onFailure {
+                _userMessage.tryEmit("Привязка к участнику не прошла — повторим при связи")
+            }
+    }
 
     val month = MutableStateFlow(YearMonth.now())
     val selectedDate = MutableStateFlow(LocalDate.now())
@@ -131,6 +168,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         scope.launch { sync.stateFlow().collect { _syncState.value = it } }
+        scope.launch { rebindIfPending() }
         scope.launch { repo.ensureCategories() }
         scope.launch { refreshRemindersNow() }
         scope.launch {
@@ -192,6 +230,10 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteMember(id: String) {
+        if (id == currentMemberId.value) {
+            _userMessage.tryEmit("Себя из семьи убрать нельзя")
+            return
+        }
         scope.launch {
             repo.deleteMember(id)
             if (currentMemberId.value == id) {
@@ -262,6 +304,37 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Семья по коду из настроек: показать, кто уже есть, чтобы подключиться «как я». */
+    fun peekServer(serverUrl: String, inviteCode: String) = peekFamily(serverUrl, inviteCode)
+
+    fun resetServerPeek() = resetJoinPeek()
+
+    /**
+     * Подключить телефон к семье как существующий участник — без дубля «Настя-2».
+     * Локальные данные при этом уезжают на сервер, как и при обычном подключении.
+     */
+    fun connectServerAs(serverUrl: String, inviteCode: String, memberId: String) {
+        scope.launch {
+            _syncing.value = true
+            try {
+                val response = sync.connect(
+                    serverUrlRaw = serverUrl,
+                    inviteCode = inviteCode,
+                    existingMemberId = memberId,
+                    initialUpload = true,
+                )
+                selectMember(response.memberId)
+                _syncMessage.value = "Сервер подключён"
+            } catch (error: Exception) {
+                _syncMessage.value = error.message ?: "Не удалось подключиться"
+            } finally {
+                _syncing.value = false
+                _syncState.value = sync.state()
+                _joinPeek.value = null
+            }
+        }
+    }
+
     /** Шаг перед подключением: показать семью и участников по коду приглашения. */
     fun peekFamily(serverUrl: String, inviteCode: String) {
         scope.launch {
@@ -302,12 +375,21 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             _syncing.value = true
             try {
                 val result = sync.syncNow()
+                container.setServerOnline(true)
+                rebindIfPending()
                 _syncMessage.value = when {
                     result.conflicts > 0 -> "Есть конфликты: ${result.conflicts}"
                     else -> "Синхронизировано"
                 }
             } catch (error: Exception) {
-                _syncMessage.value = error.message ?: "Ошибка синхронизации"
+                // Синк не прошёл: сервер не ответил — индикатор сразу красный,
+                // иначе рядом со «Синхронизировано» висит старая ошибка.
+                container.setServerOnline(false)
+                _syncMessage.value = if (error is java.io.IOException) {
+                    "Нет связи с сервером"
+                } else {
+                    error.message ?: "Ошибка синхронизации"
+                }
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
@@ -340,6 +422,10 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 }
             _syncState.value = sync.state()
         }
+    }
+
+    fun showMessage(text: String) {
+        _userMessage.tryEmit(text)
     }
 
     fun clearSyncMessage() {
@@ -528,7 +614,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun uploadDocument(uri: Uri, folderId: String?, onDone: () -> Unit = {}) {
+    fun uploadDocument(
+        uri: Uri,
+        folderId: String?,
+        suggestedName: String? = null,
+        onDone: () -> Unit = { },
+    ) {
         scope.launch {
             val error = withContext(Dispatchers.IO) {
                 runCatching {
@@ -566,9 +657,10 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                         target.delete()
                         error("Файл больше 10 МБ")
                     }
-                    val name = displayName.substringBeforeLast('.', displayName).ifBlank {
-                        "Документ"
-                    }
+                    val name = suggestedName
+                        ?: displayName.substringBeforeLast('.', displayName).ifBlank {
+                            "Документ"
+                        }
                     repo.addLocalDocument(
                         folderId = folderId,
                         name = name,
@@ -784,4 +876,51 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun card(id: String): Flow<ShoppingCardWithItems?> = repo.card(id)
+
+    // --- Защита приложения (BR-005 R10–R13) ---
+
+    private val appLock = container.appLock
+
+    val locked: StateFlow<Boolean> = container.locked
+
+    private val _lockEnabled = MutableStateFlow(appLock.isEnabled)
+    val lockEnabled: StateFlow<Boolean> = _lockEnabled
+
+    private val _biometricEnabled = MutableStateFlow(appLock.biometricEnabled)
+    val biometricEnabled: StateFlow<Boolean> = _biometricEnabled
+
+    fun setLockPin(pin: String) {
+        appLock.setPin(pin)
+        _lockEnabled.value = true
+        container.onProtectionChanged()
+    }
+
+    fun verifyLockPin(pin: String): Boolean = appLock.verifyPin(pin)
+
+    fun lockAttemptsLeft(): Int = appLock.attemptsLeft
+
+    fun lockBlockedUntil(): Long = appLock.lockUntil
+
+    fun disableLock() {
+        appLock.disable()
+        _lockEnabled.value = false
+        _biometricEnabled.value = false
+        container.onProtectionChanged()
+    }
+
+    fun setLockBiometric(enabled: Boolean) {
+        appLock.setBiometricEnabled(enabled)
+        _biometricEnabled.value = appLock.biometricEnabled
+    }
+
+    fun lockAppNow() = container.lockNow()
+
+    fun unlockApp() = container.unlock()
 }
+
+/**
+ * Нужно ли спросить «кто вы»: телефон подключён, участники есть,
+ * а сохранённого себя среди них нет.
+ */
+internal fun needsMemberPick(currentId: String?, memberIds: List<String>, connected: Boolean): Boolean =
+    connected && memberIds.isNotEmpty() && (currentId == null || currentId !in memberIds)

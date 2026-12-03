@@ -2,6 +2,7 @@ package ru.ite.family
 
 import android.content.Context
 import ru.ite.family.data.FamilyRepository
+import ru.ite.family.data.security.AppLock
 import ru.ite.family.data.local.FamilyDatabase
 import ru.ite.family.data.sync.FamilyApi
 import ru.ite.family.data.sync.SyncManager
@@ -18,7 +19,61 @@ class AppContainer(context: Context) {
     private val tokenStore = TokenStore(context)
     val syncManager = SyncManager(FamilyDatabase.get(context), api, tokenStore)
 
+    val appLock = AppLock(context)
+
+    /** Доступен ли сервер: null — ещё не проверяли. */
+    private val _serverOnline = MutableStateFlow<Boolean?>(null)
+    val serverOnline: StateFlow<Boolean?> = _serverOnline
+
+    /** Синк сам знает, ответил ли сервер: не ждём следующей health-проверки. */
+    fun setServerOnline(value: Boolean?) {
+        _serverOnline.value = value
+    }
+
+    suspend fun refreshServerStatus() {
+        val state = syncManager.state() ?: return
+        if (state.serverUrl.isBlank()) {
+            _serverOnline.value = null
+            return
+        }
+        _serverOnline.value = api.health(state.serverUrl)
+    }
+
     private val prefs = context.getSharedPreferences("family_prefs", Context.MODE_PRIVATE)
+
+    /**
+     * Заблокировано ли приложение. Холодный старт с включённой защитой — сразу закрыто,
+     * чтобы данные не мелькнули до проверки PIN.
+     */
+    private val _locked = MutableStateFlow(appLock.isEnabled)
+    val locked: StateFlow<Boolean> = _locked
+
+    private var backgroundedAt = 0L
+
+    fun unlock() {
+        _locked.value = false
+    }
+
+    /** Запоминаем уход в фон: короткий возврат (пикер файлов, камера) не блокируем. */
+    fun onBackground() {
+        backgroundedAt = System.currentTimeMillis()
+    }
+
+    fun onForeground() {
+        if (!appLock.isEnabled || _locked.value) return
+        val since = System.currentTimeMillis() - backgroundedAt
+        if (backgroundedAt > 0 && since >= LOCK_GRACE_MS) _locked.value = true
+        backgroundedAt = 0L
+    }
+
+    fun lockNow() {
+        if (appLock.isEnabled) _locked.value = true
+    }
+
+    /** После включения/выключения защиты приложение остаётся открытым до ухода в фон. */
+    fun onProtectionChanged() {
+        _locked.value = false
+    }
 
     private val _themeMode = MutableStateFlow(
         ThemeMode.entries.firstOrNull { it.name == prefs.getString(KEY_THEME, null) }
@@ -36,6 +91,13 @@ class AppContainer(context: Context) {
         prefs.edit().putString("current_member_id", id).apply()
     }
 
+    /** Участник, к которому надо перепривязать устройство, когда появится связь. */
+    fun pendingRebindMemberId(): String? = prefs.getString("pending_rebind_member_id", null)
+
+    fun setPendingRebindMemberId(id: String?) {
+        prefs.edit().putString("pending_rebind_member_id", id).apply()
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
         _themeMode.value = mode
@@ -51,5 +113,8 @@ class AppContainer(context: Context) {
     private companion object {
         const val KEY_THEME = "theme_mode"
         const val KEY_ACTIVITIES_VIEW = "activities_view"
+
+        /** Возврат из фона быстрее этого — без повторного PIN (выбор фото/файла). */
+        const val LOCK_GRACE_MS = 10_000L
     }
 }

@@ -113,6 +113,17 @@ class SyncManager(
         response
     }
 
+    /**
+     * Перепривязать устройство к другому участнику семьи.
+     * Данные и журнал не трогаем: меняется только «кто я» на этом телефоне.
+     */
+    suspend fun rebindMember(memberId: String) = mutex.withLock {
+        val state = dao.state() ?: return@withLock
+        val token = tokenStore.load() ?: return@withLock
+        api.rebindDevice(state.serverUrl, token, memberId)
+        dao.saveState(state.copy(memberId = memberId))
+    }
+
     /** Семья и участники по коду — шаг выбора «это я» перед подключением. */
     suspend fun peek(serverUrlRaw: String, inviteCode: String): PeekResponse {
         val serverUrl = normalizeServerUrl(serverUrlRaw)

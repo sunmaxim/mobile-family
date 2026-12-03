@@ -153,6 +153,11 @@ data class JoinRequest(
 )
 
 @Serializable
+data class DeviceMemberRequest(
+    @SerialName("member_id") val memberId: String,
+)
+
+@Serializable
 data class PeekRequest(
     @SerialName("invite_code") val inviteCode: String,
 )

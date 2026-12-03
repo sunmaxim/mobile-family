@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.LocalOffer
@@ -132,6 +133,43 @@ fun DocumentsScreen(vm: FamilyViewModel) {
         if (uri != null) vm.uploadDocument(uri, currentFolderId)
     }
 
+    // Фото документа сразу в открытую папку: камера пишет во временный файл,
+    // дальше это обычная загрузка документа.
+    var photoUri by remember { mutableStateOf<Uri?>(null) }
+    val camera = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
+    ) { ok ->
+        val uri = photoUri
+        if (ok && uri != null) {
+            val name = "Документ " + java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+            vm.uploadDocument(uri, currentFolderId, suggestedName = name)
+        }
+        photoUri = null
+    }
+    fun takePhoto() {
+        runCatching {
+            val dir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val file = File(dir, "doc-${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            photoUri = uri
+            camera.launch(uri)
+        }.onFailure {
+            vm.showMessage("Камера недоступна: ${it.message}")
+        }
+    }
+    // Приложение уже объявляет CAMERA (QR-сканер), поэтому камера Nothing требует
+    // выданное разрешение и для съёмки документа через IMAGE_CAPTURE.
+    val cameraPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            takePhoto()
+        } else {
+            vm.showMessage("Без разрешения камеры фото документа не сделать")
+        }
+    }
+
     fun openDocument(item: DocumentWithTags) {
         vm.downloadDocument(item.document.id) { file ->
             when {
@@ -208,6 +246,22 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                             text = { Text("Загрузить файл") },
                             leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
                             onClick = { menu = false; picker.launch(DOCUMENT_TYPES.split(",").toTypedArray()) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Снять фото") },
+                            leadingIcon = { Icon(Icons.Default.PhotoCamera, contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                if (androidx.core.content.ContextCompat.checkSelfPermission(
+                                        context,
+                                        android.Manifest.permission.CAMERA,
+                                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    takePhoto()
+                                } else {
+                                    cameraPermission.launch(android.Manifest.permission.CAMERA)
+                                }
+                            },
                         )
                     }
                     FloatingActionButton(onClick = { menu = true }) {

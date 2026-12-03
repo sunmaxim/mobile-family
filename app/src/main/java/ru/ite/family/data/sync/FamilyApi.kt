@@ -42,6 +42,22 @@ class FamilyApi(
             json.decodeFromString<PeekResponse>(body)
         }
 
+    /** Сервер отвечает? Короткий запрос без токена — для индикатора «онлайн/офлайн». */
+    /** Привязать это устройство к другому участнику: данные на сервере не трогаем. */
+    suspend fun rebindDevice(serverUrl: String, token: String, memberId: String): Unit =
+        post(
+            "$serverUrl/api/v1/device/member",
+            json.encodeToString(DeviceMemberRequest(memberId)),
+            token,
+        ) { }
+
+    suspend fun health(serverUrl: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder().url("$serverUrl/api/v1/health").get().build()
+            client.newCall(request).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     suspend fun pull(serverUrl: String, token: String, since: Long): PullResponse =
         get("$serverUrl/api/v1/sync?since=$since&limit=200", token)
 

@@ -10,11 +10,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -78,6 +82,7 @@ fun TodayScreen(
     val categories by vm.categories.collectAsState()
     val members by vm.members.collectAsState()
     val conflictCount by vm.conflictCount.collectAsState()
+    val serverOnline by vm.serverOnline.collectAsState()
     var showConflicts by remember { mutableStateOf(false) }
     // Тап по событию открывает его карточку прямо на «Сегодня».
     var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
@@ -138,11 +143,32 @@ fun TodayScreen(
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Text(
-                            "${today.weekdayShort()}, ${today.dayMonthYear()}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${today.weekdayShort()}, ${today.dayMonthYear()}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = when (serverOnline) {
+                                    true -> Icons.Default.CloudDone
+                                    false -> Icons.Default.CloudOff
+                                    null -> Icons.Default.Cloud
+                                },
+                                contentDescription = when (serverOnline) {
+                                    true -> "Сервер доступен"
+                                    false -> "Сервер недоступен"
+                                    null -> "Связь с сервером не проверена"
+                                },
+                                tint = when (serverOnline) {
+                                    true -> MaterialTheme.colorScheme.secondary
+                                    false -> MaterialTheme.colorScheme.error
+                                    null -> MaterialTheme.colorScheme.outline
+                                },
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                     IconButton(onClick = onOpenSettings) {
                         if (member != null) {
