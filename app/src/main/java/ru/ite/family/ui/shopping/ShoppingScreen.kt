@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ru.ite.family.data.local.ShoppingCardWithItems
+import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.ConfirmDialog
@@ -180,8 +181,8 @@ private fun ShoppingCardRow(
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val total = card.items.size
-    val checked = card.items.count { it.checked }
+    val total = card.liveItems.size
+    val checked = card.liveItems.count { it.checked }
     Card(
         modifier = Modifier
             .fillMaxWidth()

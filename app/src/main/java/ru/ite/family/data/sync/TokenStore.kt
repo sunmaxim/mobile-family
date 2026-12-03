@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -41,6 +42,18 @@ class TokenStore(context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * Постоянный id установки: переживает обновления приложения и «Отключить»,
+     * теряется только с переустановкой. Сервер по нему узнаёт телефон и не
+     * заводит новую сессию на каждое подключение (Q-27).
+     */
+    fun deviceKey(): String {
+        prefs.getString(KEY_DEVICE, null)?.let { return it }
+        val id = UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_DEVICE, id).apply()
+        return id
+    }
+
     fun clear() {
         prefs.edit().remove(KEY_TOKEN).apply()
     }
@@ -68,5 +81,6 @@ class TokenStore(context: Context) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_SIZE = 12
         const val KEY_TOKEN = "device_token"
+        const val KEY_DEVICE = "device_key"
     }
 }

@@ -48,6 +48,13 @@ data class ShoppingCardWithItems(
     val items: List<ShoppingItemEntity> = emptyList(),
 )
 
+/**
+ * Пункты без удалённых: `@Relation` не умеет фильтровать, а после корзины пункт
+ * остаётся в `items` с `deletedAt` и продолжал бы висеть в списке и в счётчиках.
+ */
+val ShoppingCardWithItems.liveItems: List<ShoppingItemEntity>
+    get() = items.filter { it.deletedAt == null }
+
 data class DocumentWithTags(
     @Embedded val document: DocumentEntity,
     @Relation(

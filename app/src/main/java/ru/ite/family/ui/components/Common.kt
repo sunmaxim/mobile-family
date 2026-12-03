@@ -17,16 +17,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +52,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import java.time.LocalDate
 import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.data.local.TaskEntity
@@ -102,7 +110,9 @@ fun EventRow(
     category: CategoryEntity?,
     participants: List<MemberEntity> = emptyList(),
     ticketHolders: List<MemberEntity> = emptyList(),
+    attachments: List<EventAttachmentEntity> = emptyList(),
     showDate: Boolean = false,
+    onOpenAttachment: (EventAttachmentEntity) -> Unit = {},
     onClick: () -> Unit,
 ) {
     Row(
@@ -220,9 +230,50 @@ fun EventRow(
                 )
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (attachments.isNotEmpty()) {
+                AttachmentBadge(attachments, onOpenAttachment)
+            }
             participants.take(3).forEach { member ->
                 MemberAvatar(member, size = 38.dp)
+            }
+        }
+    }
+}
+
+/** Скрепка на карточке события: билет открывается сразу, без входа в редактор. */
+@Composable
+private fun AttachmentBadge(
+    attachments: List<EventAttachmentEntity>,
+    onOpen: (EventAttachmentEntity) -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = {
+                if (attachments.size == 1) onOpen(attachments.first()) else menu = true
+            },
+            modifier = Modifier.size(40.dp),
+        ) {
+            Icon(
+                Icons.Default.AttachFile,
+                contentDescription = "Вложения: ${attachments.size}",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            attachments.forEach { attachment ->
+                DropdownMenuItem(
+                    text = { Text(attachment.filename) },
+                    onClick = {
+                        menu = false
+                        onOpen(attachment)
+                    },
+                )
             }
         }
     }

@@ -36,9 +36,11 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -49,6 +51,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
@@ -76,7 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.FileProvider
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -97,7 +99,8 @@ import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.components.CategoryIcon
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
-import ru.ite.family.ui.components.EventRow
+import ru.ite.family.ui.components.openFile
+import ru.ite.family.ui.components.SwipeEventRow
 import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.SectionHeader
@@ -126,6 +129,9 @@ fun ActivitiesScreen(
     val weekEvents by vm.weekEvents.collectAsState()
     val categories by vm.categories.collectAsState()
     val members by vm.members.collectAsState()
+    val attachments by vm.allAttachments.collectAsState()
+    val context = LocalContext.current
+    val attachmentsByEvent = remember(attachments) { attachments.groupBy { it.eventId } }
 
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     // Для каждого дня — цвет точки на каждое событие; часть может быть уже «Состоялось».
@@ -140,6 +146,34 @@ fun ActivitiesScreen(
         .sortedBy { it.event.startsAt }
     val today = LocalDate.now()
     val weekDays = (0L..6L).map { today.plusDays(it) }
+
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val allEvents by vm.allEvents.collectAsState()
+    // Поиск по всей базе: сначала будущее от сегодня, прошедшее — ниже.
+    val searchResults = remember(query, allEvents) {
+        val text = query.trim().lowercase()
+        if (text.isEmpty()) {
+            emptyList()
+        } else {
+            val now = System.currentTimeMillis()
+            allEvents
+                .filter { item ->
+                    listOf(
+                        item.event.title,
+                        item.event.note,
+                        item.event.placeName,
+                        item.event.address,
+                    ).any { it.lowercase().contains(text) }
+                }
+                .sortedWith(
+                    compareBy(
+                        { it.event.startsAt < now },
+                        { if (it.event.startsAt >= now) it.event.startsAt else -it.event.startsAt },
+                    ),
+                )
+        }
+    }
 
     var editorOpen by remember { mutableStateOf(false) }
     var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
@@ -165,11 +199,13 @@ fun ActivitiesScreen(
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                editorEvent = null
-                editorOpen = true
-            }) {
-                Icon(Icons.Default.Add, contentDescription = "Новое событие")
+            if (!searchOpen) {
+                FloatingActionButton(onClick = {
+                    editorEvent = null
+                    editorOpen = true
+                }) {
+                    Icon(Icons.Default.Add, contentDescription = "Новое событие")
+                }
             }
         },
     ) { padding ->
@@ -182,13 +218,70 @@ fun ActivitiesScreen(
         ) {
             item {
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    "Активности",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (searchOpen) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            placeholder = { Text("Поиск событий") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    query = ""
+                                    searchOpen = false
+                                }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Закрыть поиск")
+                                }
+                            },
+                        )
+                    } else {
+                        Text(
+                            "Активности",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = { searchOpen = true }) {
+                            Icon(Icons.Default.Search, contentDescription = "Поиск")
+                        }
+                    }
+                }
             }
 
+            if (searchOpen) {
+                if (searchResults.isEmpty()) {
+                    item {
+                        EmptyHint(
+                            if (query.isBlank()) {
+                                "Введите название события"
+                            } else {
+                                "Ничего не найдено"
+                            },
+                        )
+                    }
+                } else {
+                    items(searchResults, key = { "search-${it.event.id}" }) { item ->
+                        SwipeEventRow(
+                            item = item,
+                            category = categoryById[item.event.categoryId],
+                            attachments = attachmentsByEvent[item.event.id].orEmpty(),
+                            showDate = true,
+                            onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                            onOpenAttachment = { attachment ->
+                                vm.downloadAttachment(attachment.id) { file ->
+                                    openFile(context, file, attachment.contentType)
+                                }
+                            },
+                            onOpen = {
+                                editorEvent = item
+                                editorOpen = true
+                            },
+                        )
+                    }
+                }
+            } else {
             item { MonthHeader(month, onPrev = vm::previousMonth, onNext = vm::nextMonth) }
 
             item { WeekdayHeader() }
@@ -250,12 +343,17 @@ fun ActivitiesScreen(
                                     )
                                 }
                                 items(dayEvents, key = { it.event.id }) { item ->
-                                    EventRow(
-                                        event = item.event,
+                                    SwipeEventRow(
+                                        item = item,
                                         category = categoryById[item.event.categoryId],
-                                        participants = item.participants,
-                                        ticketHolders = item.ticketHolders,
-                                        onClick = {
+                                        attachments = attachmentsByEvent[item.event.id].orEmpty(),
+                                        onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                                        onOpenAttachment = { attachment ->
+                                            vm.downloadAttachment(attachment.id) { file ->
+                                                openFile(context, file, attachment.contentType)
+                                            }
+                                        },
+                                        onOpen = {
                                             editorEvent = item
                                             editorOpen = true
                                         },
@@ -281,12 +379,17 @@ fun ActivitiesScreen(
                                 )
                             }
                             items(dayEvents.sortedBy { it.event.startsAt }, key = { it.event.id }) { item ->
-                                EventRow(
-                                    event = item.event,
+                                SwipeEventRow(
+                                    item = item,
                                     category = categoryById[item.event.categoryId],
-                                    participants = item.participants,
-                                    ticketHolders = item.ticketHolders,
-                                    onClick = {
+                                attachments = attachmentsByEvent[item.event.id].orEmpty(),
+                                onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                                onOpenAttachment = { attachment ->
+                                    vm.downloadAttachment(attachment.id) { file ->
+                                        openFile(context, file, attachment.contentType)
+                                    }
+                                },
+                                    onOpen = {
                                         editorEvent = item
                                         editorOpen = true
                                     },
@@ -308,12 +411,17 @@ fun ActivitiesScreen(
                         item { EmptyHint("На этот день ничего нет") }
                     } else {
                         items(selectedEvents, key = { it.event.id }) { item ->
-                            EventRow(
-                                event = item.event,
+                            SwipeEventRow(
+                                item = item,
                                 category = categoryById[item.event.categoryId],
-                                participants = item.participants,
-                                ticketHolders = item.ticketHolders,
-                                onClick = {
+                                attachments = attachmentsByEvent[item.event.id].orEmpty(),
+                                onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                                onOpenAttachment = { attachment ->
+                                    vm.downloadAttachment(attachment.id) { file ->
+                                        openFile(context, file, attachment.contentType)
+                                    }
+                                },
+                                onOpen = {
                                     editorEvent = item
                                     editorOpen = true
                                 },
@@ -321,6 +429,7 @@ fun ActivitiesScreen(
                         }
                     }
                 }
+            }
             }
             item { Spacer(Modifier.height(72.dp)) }
         }
@@ -1352,17 +1461,6 @@ private fun ImagePreviewDialog(file: File, onDismiss: () -> Unit) {
                 )
             }
         }
-    }
-}
-
-private fun openFile(context: android.content.Context, file: File, mime: String) {
-    runCatching {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
     }
 }
 

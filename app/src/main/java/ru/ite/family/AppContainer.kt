@@ -15,8 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 class AppContainer(context: Context) {
     val repository = FamilyRepository(FamilyDatabase.get(context))
 
-    private val api = FamilyApi()
     private val tokenStore = TokenStore(context)
+    private val api = FamilyApi(deviceKey = tokenStore.deviceKey())
     val syncManager = SyncManager(FamilyDatabase.get(context), api, tokenStore)
 
     val appLock = AppLock(context)
@@ -48,29 +48,38 @@ class AppContainer(context: Context) {
     private val _locked = MutableStateFlow(appLock.isEnabled)
     val locked: StateFlow<Boolean> = _locked
 
-    private var backgroundedAt = 0L
+    /** Экран гас, пока приложение было в фоне (телефон заблокировали). */
+    private var screenLocked = false
 
     fun unlock() {
         _locked.value = false
     }
 
-    /** Запоминаем уход в фон: короткий возврат (пикер файлов, камера) не блокируем. */
-    fun onBackground() {
-        backgroundedAt = System.currentTimeMillis()
+    /**
+     * Блокируем не по времени в фоне, а по блокировке телефона: выбор файла или
+     * камера — это тот же сеанс работы. Если экран гас (или телефон заблокировали),
+     * при возврате просим PIN.
+     */
+    fun onScreenOff() {
+        screenLocked = true
     }
 
     fun onForeground() {
-        if (!appLock.isEnabled || _locked.value) return
-        val since = System.currentTimeMillis() - backgroundedAt
-        if (backgroundedAt > 0 && since >= LOCK_GRACE_MS) _locked.value = true
-        backgroundedAt = 0L
+        if (!appLock.isEnabled || _locked.value) {
+            screenLocked = false
+            return
+        }
+        if (screenLocked) {
+            _locked.value = true
+            screenLocked = false
+        }
     }
 
     fun lockNow() {
         if (appLock.isEnabled) _locked.value = true
     }
 
-    /** После включения/выключения защиты приложение остаётся открытым до ухода в фон. */
+    /** После включения/выключения защиты приложение остаётся открытым до блокировки телефона. */
     fun onProtectionChanged() {
         _locked.value = false
     }
@@ -114,7 +123,5 @@ class AppContainer(context: Context) {
         const val KEY_THEME = "theme_mode"
         const val KEY_ACTIVITIES_VIEW = "activities_view"
 
-        /** Возврат из фона быстрее этого — без повторного PIN (выбор фото/файла). */
-        const val LOCK_GRACE_MS = 10_000L
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.ConfirmDialog
@@ -57,7 +58,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
     var showRename by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
 
-    val items = card?.items.orEmpty()
+    val items = card?.liveItems.orEmpty()
         .sortedWith(compareBy({ it.checked }, { if (it.checked) -(it.checkedAt ?: 0L) else it.position.toLong() }))
 
     Scaffold(

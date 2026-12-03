@@ -35,6 +35,7 @@ import ru.ite.family.data.local.SyncConflictEntity
 import ru.ite.family.data.local.SyncStateEntity
 import ru.ite.family.data.local.TaskEntity
 import ru.ite.family.data.local.TaskWithAssignees
+import ru.ite.family.data.sync.ApiException
 import ru.ite.family.data.sync.JoinMember
 import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.data.sync.SyncScheduler
@@ -148,6 +149,14 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     val monthEvents: StateFlow<List<EventWithParticipants>> = month
         .flatMapLatest { repo.eventsBetween(it.startMillis(), it.endExclusiveMillis()) }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Вложения всех событий — скрепка на карточках в списках. */
+    val allAttachments: StateFlow<List<ru.ite.family.data.local.EventAttachmentEntity>> =
+        repo.allAttachments.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Все события — поиск в «Активностях» идёт по всей базе. */
+    val allEvents: StateFlow<List<EventWithParticipants>> = repo.allEvents
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val upcomingEvents: StateFlow<List<EventWithParticipants>> = repo
@@ -385,11 +394,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 // Синк не прошёл: сервер не ответил — индикатор сразу красный,
                 // иначе рядом со «Синхронизировано» висит старая ошибка.
                 container.setServerOnline(false)
-                _syncMessage.value = if (error is java.io.IOException) {
-                    "Нет связи с сервером"
-                } else {
-                    error.message ?: "Ошибка синхронизации"
-                }
+                _syncMessage.value = syncErrorMessage(error)
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
@@ -924,3 +929,14 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
  */
 internal fun needsMemberPick(currentId: String?, memberIds: List<String>, connected: Boolean): Boolean =
     connected && memberIds.isNotEmpty() && (currentId == null || currentId !in memberIds)
+
+/**
+ * Текст ошибки синка человеку: 401 значит «устройство отозвали», сетевая ошибка —
+ * «нет связи». Технический текст OkHttp в интерфейс не отдаём.
+ */
+internal fun syncErrorMessage(error: Exception): String = when {
+    error is ApiException && error.code == 401 ->
+        "Устройство отозвано — подключите телефон заново"
+    error is java.io.IOException -> "Нет связи с сервером"
+    else -> error.message ?: "Ошибка синхронизации"
+}

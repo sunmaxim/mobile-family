@@ -78,6 +78,7 @@ class SyncManager(
             JoinRequest(
                 inviteCode = inviteCode.trim(),
                 deviceName = android.os.Build.MODEL ?: "Android",
+                deviceKey = tokenStore.deviceKey(),
                 member = member,
                 existingMemberId = existingMemberId,
             ),

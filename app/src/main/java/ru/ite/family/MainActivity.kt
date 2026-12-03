@@ -1,6 +1,10 @@
 package ru.ite.family
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -85,14 +89,22 @@ class MainActivity : FragmentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    /** Приложение ушло в фон/вернулось: после паузы показываем блокировку. */
+    /** Приложение вернулось на экран: блокируем, только если телефон блокировали. */
     private val processLifecycle = object : DefaultLifecycleObserver {
-        override fun onStop(owner: LifecycleOwner) {
-            (application as FamilyApp).container.onBackground()
-        }
-
         override fun onStart(owner: LifecycleOwner) {
             (application as FamilyApp).container.onForeground()
+        }
+    }
+
+    /**
+     * Экран погас — значит телефон ушёл в блокировку. Выбор файла и камера экран
+     * не гасят, поэтому возврат из системного пикера больше не требует PIN.
+     */
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                (application as FamilyApp).container.onScreenOff()
+            }
         }
     }
 
@@ -106,6 +118,12 @@ class MainActivity : FragmentActivity() {
         }
         enableEdgeToEdge()
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycle)
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         setContent {
             val vm: FamilyViewModel = viewModel()
             val themeMode by vm.themeMode.collectAsState()
@@ -152,6 +170,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         ProcessLifecycleOwner.get().lifecycle.removeObserver(processLifecycle)
+        runCatching { unregisterReceiver(screenReceiver) }
         super.onDestroy()
     }
 

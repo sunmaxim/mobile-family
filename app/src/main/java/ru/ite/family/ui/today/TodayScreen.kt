@@ -35,9 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -48,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -55,12 +53,15 @@ import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.ShoppingCardWithItems
 import ru.ite.family.data.local.TaskWithAssignees
+import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.activities.EventEditorDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.EventRow
 import ru.ite.family.ui.components.MemberAvatar
+import ru.ite.family.ui.components.openFile
 import ru.ite.family.ui.components.SectionHeader
+import ru.ite.family.ui.components.SwipeEventRow
 import ru.ite.family.ui.components.TaskRow
 import ru.ite.family.ui.sync.ConflictsDialog
 import ru.ite.family.util.dayMonthYear
@@ -81,6 +82,9 @@ fun TodayScreen(
     val cards by vm.cards.collectAsState()
     val categories by vm.categories.collectAsState()
     val members by vm.members.collectAsState()
+    val attachments by vm.allAttachments.collectAsState()
+    val context = LocalContext.current
+    val attachmentsByEvent = remember(attachments) { attachments.groupBy { it.eventId } }
     val conflictCount by vm.conflictCount.collectAsState()
     val serverOnline by vm.serverOnline.collectAsState()
     var showConflicts by remember { mutableStateOf(false) }
@@ -94,7 +98,7 @@ fun TodayScreen(
             (item.assignees.isEmpty() || item.assignees.any { it.id == member?.id })
     }
     val activeCards = cards.filter { it.card.status == "active" }
-    val pendingItems = activeCards.sumOf { card -> card.items.count { !it.checked } }
+    val pendingItems = activeCards.sumOf { card -> card.liveItems.count { !it.checked } }
 
     Scaffold(
         floatingActionButton = {
@@ -220,8 +224,14 @@ fun TodayScreen(
                     SwipeEventRow(
                         item = item,
                         category = categoryById[item.event.categoryId],
+                        attachments = attachmentsByEvent[item.event.id].orEmpty(),
                         onOpen = { editorEvent = item },
                         onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                        onOpenAttachment = { attachment ->
+                            vm.downloadAttachment(attachment.id) { file ->
+                                openFile(context, file, attachment.contentType)
+                            }
+                        },
                     )
                 }
             }
@@ -302,78 +312,6 @@ fun TodayScreen(
                 editorEvent = null
             },
         )
-    }
-}
-
-/**
- * Строка события на «Сегодня»: свайп влево — «Состоялось», вправо — «Отменено».
- * Строка не исчезает: статус меняется, карточка плавно возвращается на место.
- */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun SwipeEventRow(
-    item: EventWithParticipants,
-    category: CategoryEntity?,
-    onOpen: () -> Unit,
-    onStatus: (String) -> Unit,
-) {
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.EndToStart -> onStatus("done")
-                SwipeToDismissBoxValue.StartToEnd -> onStatus("cancelled")
-                else -> {}
-            }
-            false
-        },
-    )
-    SwipeToDismissBox(
-        state = state,
-        backgroundContent = {
-            val done = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            val color = if (done) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.error
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(color.copy(alpha = 0.16f))
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (done) Arrangement.End else Arrangement.Start,
-            ) {
-                if (done) {
-                    Text("Состоялось", color = color, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.width(8.dp))
-                    Icon(Icons.Default.Check, contentDescription = null, tint = color)
-                } else {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = color)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Отменить", color = color, fontWeight = FontWeight.Medium)
-                }
-            }
-        },
-    ) {
-        // Строка должна быть непрозрачной: иначе цвет свайп-фона просвечивает
-        // сквозь неё даже в покое («розовая» полоса на «Ближайших событиях»).
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            EventRow(
-                event = item.event,
-                category = category,
-                participants = item.participants,
-                ticketHolders = item.ticketHolders,
-                showDate = true,
-                onClick = onOpen,
-            )
-        }
     }
 }
 

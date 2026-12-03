@@ -18,7 +18,7 @@ class ApiException(val code: Int, message: String) : IOException(message)
  * HTTP-клиент API семьи. URL сервера хранится без завершающего слэша.
  */
 class FamilyApi(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
@@ -29,7 +29,23 @@ class FamilyApi(
         explicitNulls = true
         encodeDefaults = true
     },
+    deviceKey: String? = null,
 ) {
+    // Ключ установки едет с каждым запросом: сервер привязывает его к текущей
+    // сессии, чтобы после обновления приложения телефон стал одним устройством
+    // без повторного подключения (Q-27).
+    private val client: OkHttpClient = if (deviceKey.isNullOrBlank()) {
+        client
+    } else {
+        client.newBuilder()
+            .addInterceptor { chain ->
+                chain.proceed(
+                    chain.request().newBuilder().header("X-Device-Key", deviceKey).build(),
+                )
+            }
+            .build()
+    }
+
     private val contentType = "application/json".toMediaType()
 
     suspend fun join(serverUrl: String, request: JoinRequest): JoinResponse =

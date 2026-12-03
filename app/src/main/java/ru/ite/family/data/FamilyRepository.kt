@@ -38,8 +38,12 @@ class FamilyRepository(private val db: FamilyDatabase) {
     val tasks: Flow<List<TaskWithAssignees>> = taskDao.observeAll()
     val cards: Flow<List<ShoppingCardWithItems>> = shoppingDao.observeCards()
 
+    val allEvents: Flow<List<EventWithParticipants>> = eventDao.observeAll()
+
     fun eventsBetween(from: Long, to: Long): Flow<List<EventWithParticipants>> =
         eventDao.observeBetween(from, to)
+
+    val allAttachments: Flow<List<EventAttachmentEntity>> = attachmentDao.observeAll()
 
     fun attachmentsFor(eventId: String): Flow<List<EventAttachmentEntity>> =
         attachmentDao.observeForEvent(eventId)

@@ -148,6 +148,7 @@ data class JoinMember(
 data class JoinRequest(
     @SerialName("invite_code") val inviteCode: String,
     @SerialName("device_name") val deviceName: String = "Android",
+    @SerialName("device_key") val deviceKey: String? = null,
     val member: JoinMember? = null,
     @SerialName("existing_member_id") val existingMemberId: String? = null,
 )

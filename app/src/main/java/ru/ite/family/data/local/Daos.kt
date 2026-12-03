@@ -65,6 +65,11 @@ interface EventDao {
     )
     fun observeUpcoming(from: Long, limit: Int): Flow<List<EventWithParticipants>>
 
+    /** Все живые события — для поиска по всей базе, а не только в открытом месяце. */
+    @Transaction
+    @Query("SELECT * FROM events WHERE deletedAt IS NULL ORDER BY startsAt")
+    fun observeAll(): Flow<List<EventWithParticipants>>
+
     @Query("SELECT * FROM events WHERE id = :id")
     suspend fun byId(id: String): EventEntity?
 
@@ -125,6 +130,10 @@ interface EventDao {
 interface EventAttachmentDao {
     @Query("SELECT * FROM event_attachments WHERE eventId = :eventId AND deletedAt IS NULL ORDER BY createdAt")
     fun observeForEvent(eventId: String): Flow<List<EventAttachmentEntity>>
+
+    /** Вложения всех событий — чтобы показать скрепку в списках одним запросом. */
+    @Query("SELECT * FROM event_attachments WHERE deletedAt IS NULL ORDER BY createdAt")
+    fun observeAll(): Flow<List<EventAttachmentEntity>>
 
     @Query("SELECT * FROM event_attachments WHERE id = :id")
     suspend fun byId(id: String): EventAttachmentEntity?
