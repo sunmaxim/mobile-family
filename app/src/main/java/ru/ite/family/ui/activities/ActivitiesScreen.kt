@@ -700,13 +700,25 @@ internal fun EventEditorDialog(
                     }
                 }
                 item {
-                    ScheduleField(
-                        label = "Дата",
-                        value = date.relativeDayLabel(),
-                        enabled = !locked,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { showDatePicker = true },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScheduleField(
+                            label = "Дата",
+                            value = date.relativeDayLabel(),
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showDatePicker = true },
+                        )
+                        if (!allDay) {
+                            ScheduleField(
+                                label = "Время",
+                                value = LocalTime.of(hour, minute)
+                                    .format(ru.ite.family.util.timeFormatter),
+                                enabled = !locked,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showTimePicker = true },
+                            )
+                        }
+                    }
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -726,16 +738,6 @@ internal fun EventEditorDialog(
                     }
                 }
                 if (!allDay) {
-                    item {
-                        ScheduleField(
-                            label = "Время",
-                            value = LocalTime.of(hour, minute)
-                                .format(ru.ite.family.util.timeFormatter),
-                            enabled = !locked,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { showTimePicker = true },
-                        )
-                    }
                     item {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
