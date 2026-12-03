@@ -225,6 +225,8 @@ fun TodayScreen(
                         item = item,
                         category = categoryById[item.event.categoryId],
                         attachments = attachmentsByEvent[item.event.id].orEmpty(),
+                        // День недели и дата — часть карточки «Ближайших событий».
+                        showDate = true,
                         onOpen = { editorEvent = item },
                         onStatus = { status -> vm.setEventStatus(item.event.id, status) },
                         onOpenAttachment = { attachment ->

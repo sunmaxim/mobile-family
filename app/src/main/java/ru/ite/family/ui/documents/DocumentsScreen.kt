@@ -126,6 +126,16 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     var previewImage by remember { mutableStateOf<File?>(null) }
     var pdfFile by remember { mutableStateOf<File?>(null) }
     var emptyTrashConfirm by remember { mutableStateOf(false) }
+    // Лупа сразу ставит курсор в поле и открывает клавиатуру: иначе надо ещё раз
+    // тапнуть по строке поиска, а палец уже ушёл искать поле.
+    val searchFocus = remember { FocusRequester() }
+    val searchKeyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            searchFocus.requestFocus()
+            searchKeyboard?.show()
+        }
+    }
 
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -296,7 +306,9 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(searchFocus),
                             singleLine = true,
                             placeholder = { Text("Поиск по имени и тегам") },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },

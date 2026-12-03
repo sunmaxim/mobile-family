@@ -71,10 +71,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -149,6 +152,15 @@ fun ActivitiesScreen(
 
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    // Лупа сразу ставит курсор в поле и открывает клавиатуру.
+    val searchFocus = remember { FocusRequester() }
+    val searchKeyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            searchFocus.requestFocus()
+            searchKeyboard?.show()
+        }
+    }
     val allEvents by vm.allEvents.collectAsState()
     // Поиск по всей базе: сначала будущее от сегодня, прошедшее — ниже.
     val searchResults = remember(query, allEvents) {
@@ -223,7 +235,9 @@ fun ActivitiesScreen(
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(searchFocus),
                             singleLine = true,
                             placeholder = { Text("Поиск событий") },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
