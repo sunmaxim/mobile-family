@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -39,12 +40,13 @@ import androidx.navigation.compose.rememberNavController
 import java.time.LocalDate
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.activities.ActivitiesScreen
-import ru.ite.family.ui.family.FamilyDialog
+import ru.ite.family.ui.settings.SettingsScreen
 import ru.ite.family.ui.setup.SetupScreen
 import ru.ite.family.ui.shopping.ShoppingCardScreen
 import ru.ite.family.ui.shopping.ShoppingScreen
 import ru.ite.family.ui.tasks.TasksScreen
 import ru.ite.family.ui.theme.FamilyTheme
+import ru.ite.family.ui.theme.isDark
 import ru.ite.family.ui.today.TodayScreen
 
 private object Dest {
@@ -52,6 +54,7 @@ private object Dest {
     const val ACTIVITIES = "activities"
     const val TASKS = "tasks"
     const val SHOPPING = "shopping"
+    const val SETTINGS = "settings"
     const val CARD = "card/{cardId}"
     fun card(id: String) = "card/$id"
 }
@@ -61,8 +64,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            FamilyTheme {
-                val vm: FamilyViewModel = viewModel()
+            val vm: FamilyViewModel = viewModel()
+            val themeMode by vm.themeMode.collectAsState()
+            FamilyTheme(darkTheme = themeMode.isDark(isSystemInDarkTheme())) {
                 val members by vm.members.collectAsState()
                 when {
                     members == null -> LoadingScreen()
@@ -103,7 +107,6 @@ private fun FamilyRoot(vm: FamilyViewModel) {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
-    var showFamily by remember { mutableStateOf(false) }
     var pendingCreate by remember { mutableStateOf<String?>(null) }
     val topLevel = setOf(Dest.TODAY, Dest.ACTIVITIES, Dest.TASKS, Dest.SHOPPING)
     val todayEvents by vm.todayEvents.collectAsState()
@@ -184,7 +187,7 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                     onOpenActivities = { nav.navigateToTop(Dest.ACTIVITIES) },
                     onOpenTasks = { nav.navigateToTop(Dest.TASKS) },
                     onOpenShopping = { nav.navigateToTop(Dest.SHOPPING) },
-                    onOpenFamily = { showFamily = true },
+                    onOpenSettings = { nav.navigate(Dest.SETTINGS) },
                     onCreate = { target ->
                         pendingCreate = target
                         nav.navigateToTop(
@@ -219,6 +222,9 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                     onCreateHandled = { pendingCreate = null },
                 )
             }
+            composable(Dest.SETTINGS) {
+                SettingsScreen(vm, onBack = { nav.popBackStack() })
+            }
             composable(Dest.CARD) { entry ->
                 val cardId = entry.arguments?.getString("cardId").orEmpty()
                 ShoppingCardScreen(vm, cardId, onBack = { nav.popBackStack() })
@@ -226,9 +232,6 @@ private fun FamilyRoot(vm: FamilyViewModel) {
         }
     }
 
-    if (showFamily) {
-        FamilyDialog(vm, onDismiss = { showFamily = false })
-    }
 }
 
 private fun androidx.navigation.NavHostController.navigateToTop(route: String) {

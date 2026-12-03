@@ -26,6 +26,7 @@ import ru.ite.family.data.local.TaskWithAssignees
 import ru.ite.family.data.sync.JoinMember
 import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.data.sync.SyncScheduler
+import ru.ite.family.ui.theme.ThemeMode
 import ru.ite.family.util.endExclusiveMillis
 import ru.ite.family.util.startMillis
 import ru.ite.family.util.startOfDayMillis
@@ -74,6 +75,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     val peeking: StateFlow<Boolean> = _peeking
 
     val currentMemberId = MutableStateFlow(container.currentMemberId())
+
+    val themeMode: StateFlow<ThemeMode> = container.themeMode
+
+    fun setThemeMode(mode: ThemeMode) {
+        container.setThemeMode(mode)
+    }
 
     val currentMember: StateFlow<MemberEntity?> = combine(currentMemberId, members) { id, list ->
         list?.firstOrNull { it.id == id } ?: list?.firstOrNull { it.kind == "adult" }

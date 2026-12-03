@@ -57,7 +57,7 @@ fun TodayScreen(
     onOpenActivities: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenShopping: () -> Unit,
-    onOpenFamily: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCreate: (String) -> Unit,
 ) {
     val member by vm.currentMember.collectAsState()
@@ -130,7 +130,7 @@ fun TodayScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = onOpenFamily) {
+                    IconButton(onClick = onOpenSettings) {
                         if (member != null) {
                             MemberAvatar(member!!, size = 38.dp)
                         } else {
