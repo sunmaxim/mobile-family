@@ -27,6 +27,9 @@ interface MemberDao {
     @Query("UPDATE members SET name = :name, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun rename(id: String, name: String, now: Long)
 
+    @Query("UPDATE members SET avatar = :avatar, updatedAt = :now, pendingSync = 1 WHERE id = :id")
+    suspend fun setAvatar(id: String, avatar: String?, now: Long)
+
     @Query("UPDATE members SET deletedAt = :now, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun softDelete(id: String, now: Long)
 }
@@ -292,6 +295,9 @@ interface SyncDao {
 
     @Query("SELECT * FROM sync_state WHERE id = 1")
     suspend fun state(): SyncStateEntity?
+
+    @Query("SELECT * FROM sync_state WHERE id = 1")
+    fun observeState(): Flow<SyncStateEntity?>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveState(state: SyncStateEntity)

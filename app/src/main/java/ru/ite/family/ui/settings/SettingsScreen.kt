@@ -2,7 +2,13 @@ package ru.ite.family.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,17 +16,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,8 +46,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.ui.FamilyViewModel
@@ -58,7 +70,30 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
     }
     val themeMode by vm.themeMode.collectAsState()
     val syncState by vm.syncState.collectAsState()
+    val members by vm.members.collectAsState()
+    val currentId by vm.currentMemberId.collectAsState()
     val serverUrl = syncState?.serverUrl.orEmpty()
+
+    val current = members.orEmpty().firstOrNull { it.id == currentId }
+    val others = members.orEmpty()
+        .filter { it.id != currentId }
+        .sortedWith(compareBy({ if (it.kind == "adult") 0 else 1 }, { it.createdAt }))
+
+    var editMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var deleteMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var photoMember by remember { mutableStateOf<MemberEntity?>(null) }
+    var photoPickFor by remember { mutableStateOf<String?>(null) }
+    val photoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        val id = photoPickFor
+        photoPickFor = null
+        if (uri != null && id != null) vm.setMemberAvatarFromUri(id, uri)
+    }
+    val requestPhoto: (String) -> Unit = { id ->
+        photoPickFor = id
+        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     Scaffold { padding ->
         LazyColumn(
@@ -82,43 +117,125 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
                 }
             }
 
+            if (current != null) {
+                item {
+                    SettingsCard("Я") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            EditableAvatar(
+                                member = current,
+                                size = 72.dp,
+                                onClick = { photoMember = current },
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        current.name,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    IconButton(
+                                        onClick = { editMember = current },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Переименовать",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "Этот телефон",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
-                SettingsCard("Семья") {
-                    FamilySection(vm)
+                SettingsCard("Моя семья") {
+                    if (others.isEmpty()) {
+                        Text(
+                            "Пока никого нет",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    others.forEach { member ->
+                        FamilyMemberRow(
+                            member = member,
+                            canManage = member.kind == "child",
+                            onEdit = { editMember = member },
+                            onPhoto = { requestPhoto(member.id) },
+                            onDelete = { deleteMember = member },
+                        )
+                    }
+
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+                    var newName by remember { mutableStateOf("") }
+                    var newKind by remember { mutableStateOf("adult") }
+                    Text("Добавить участника", style = MaterialTheme.typography.labelLarge)
+                    FamilyTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("Имя") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            colors = familyFilterChipColors(),
+                            selected = newKind == "adult",
+                            onClick = { newKind = "adult" },
+                            label = { Text("Взрослый") },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilterChip(
+                            colors = familyFilterChipColors(),
+                            selected = newKind == "child",
+                            onClick = { newKind = "child" },
+                            label = { Text("Ребёнок") },
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Button(
+                            enabled = newName.isNotBlank(),
+                            onClick = {
+                                vm.addMember(newName, newKind)
+                                newName = ""
+                            },
+                        ) { Text("Добавить") }
+                    }
+
+                    if (serverUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(serverUrl)))
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Default.QrCode2, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Показать QR для подключения телефона")
+                        }
+                    }
                 }
             }
 
             item {
                 SettingsCard("Синхронизация") {
                     SyncSection(vm)
-                    if (serverUrl.isNotBlank()) {
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(serverUrl)),
-                                    )
-                                }
-                            },
-                        ) {
-                            Text("Страница подключения (QR)")
-                        }
-                        Text(
-                            "Устройства и отвязка — на странице сервера.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
 
             item {
                 SettingsCard("Оформление") {
-                    Text(
-                        "Тема применяется сразу.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
@@ -141,26 +258,18 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.width(10.dp))
-                        Column {
-                            Text("PIN и биометрия", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Появится на этапе 5 — вместе с блокировкой по экрану.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            "PIN и биометрия — на этапе 5",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
 
             item {
                 SettingsCard("О приложении") {
-                    Text("Семья", style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        "Версия $version",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text("Семья · версия $version", style = MaterialTheme.typography.bodyMedium)
                     Text(
                         "Обновления — через Obtainium из GitHub Releases.",
                         style = MaterialTheme.typography.bodySmall,
@@ -172,110 +281,43 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
             item { Spacer(Modifier.height(16.dp)) }
         }
     }
-}
 
-@Composable
-private fun SettingsCard(title: String, content: @Composable () -> Unit) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            content()
-        }
-    }
-}
-
-@Composable
-private fun FamilySection(vm: FamilyViewModel) {
-    val members by vm.members.collectAsState()
-    val currentId by vm.currentMemberId.collectAsState()
-    var newName by remember { mutableStateOf("") }
-    var newKind by remember { mutableStateOf("adult") }
-    var editMember by remember { mutableStateOf<MemberEntity?>(null) }
-    var deleteMember by remember { mutableStateOf<MemberEntity?>(null) }
-
-    Text(
-        "Этот телефон: ${members.orEmpty().firstOrNull { it.id == currentId }?.name ?: "—"}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
-    )
-    Text(
-        "Взрослые работают в приложении, дети — только участники событий.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    members.orEmpty().forEach { member ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MemberAvatar(member, size = 34.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(member.name, style = MaterialTheme.typography.bodyLarge)
+    photoMember?.let { member ->
+        val hasPhoto = !member.avatar.isNullOrBlank()
+        AlertDialog(
+            onDismissRequest = { photoMember = null },
+            title = { Text("Фото профиля") },
+            text = {
                 Text(
-                    if (member.kind == "adult") "взрослый" else "ребёнок",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (hasPhoto) {
+                        "Сменить или убрать фото."
+                    } else {
+                        "Добавьте фото — его увидят все в семье."
+                    },
                 )
-            }
-            if (member.id == currentId) {
-                Icon(
-                    Icons.Default.Check,
-                    contentDescription = "Это я",
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-            IconButton(onClick = { editMember = member }) {
-                Icon(Icons.Default.Edit, contentDescription = "Переименовать")
-            }
-            if (member.id != currentId) {
-                IconButton(onClick = { deleteMember = member }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Удалить")
-                }
-            }
-        }
-    }
-
-    Text("Добавить", style = MaterialTheme.typography.labelLarge)
-    FamilyTextField(
-        value = newName,
-        onValueChange = { newName = it },
-        label = { Text("Имя") },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        FilterChip(
-            colors = familyFilterChipColors(),
-            selected = newKind == "adult",
-            onClick = { newKind = "adult" },
-            label = { Text("Взрослый") },
-        )
-        Spacer(Modifier.width(8.dp))
-        FilterChip(
-            colors = familyFilterChipColors(),
-            selected = newKind == "child",
-            onClick = { newKind = "child" },
-            label = { Text("Ребёнок") },
-        )
-        Spacer(Modifier.weight(1f))
-        Button(
-            enabled = newName.isNotBlank(),
-            onClick = {
-                vm.addMember(newName, newKind)
-                newName = ""
             },
-        ) { Text("Добавить") }
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        photoMember = null
+                        requestPhoto(member.id)
+                    },
+                ) { Text(if (hasPhoto) "Сменить" else "Выбрать фото") }
+            },
+            dismissButton = {
+                Row {
+                    if (hasPhoto) {
+                        TextButton(
+                            onClick = {
+                                vm.setMemberAvatar(member.id, null)
+                                photoMember = null
+                            },
+                        ) { Text("Убрать") }
+                    }
+                    TextButton(onClick = { photoMember = null }) { Text("Отмена") }
+                }
+            },
+        )
     }
 
     editMember?.let { member ->
@@ -311,6 +353,89 @@ private fun FamilySection(vm: FamilyViewModel) {
             onConfirm = { vm.deleteMember(member.id) },
             onDismiss = { deleteMember = null },
         )
+    }
+}
+
+@Composable
+private fun FamilyMemberRow(
+    member: MemberEntity,
+    canManage: Boolean,
+    onEdit: () -> Unit,
+    onPhoto: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (canManage) {
+            EditableAvatar(member = member, size = 44.dp, onClick = onPhoto)
+        } else {
+            MemberAvatar(member, size = 44.dp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(member.name, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                if (member.kind == "adult") "взрослый" else "ребёнок",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (canManage) {
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Default.Edit, contentDescription = "Переименовать")
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Удалить")
+            }
+        }
+    }
+}
+
+/** Аватар с маленькой камерой: нажатие меняет фото, отдельная строка кнопок не нужна. */
+@Composable
+private fun EditableAvatar(member: MemberEntity, size: Dp, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clickable(onClick = onClick),
+    ) {
+        MemberAvatar(member = member, size = size)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(size / 2.6f)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Default.PhotoCamera,
+                contentDescription = "Сменить фото",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(size / 4.5f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, content: @Composable () -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            content()
+        }
     }
 }
 

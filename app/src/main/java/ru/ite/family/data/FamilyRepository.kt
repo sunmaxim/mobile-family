@@ -97,6 +97,10 @@ class FamilyRepository(private val db: FamilyDatabase) {
         memberDao.rename(id, name.trim(), System.currentTimeMillis())
     }
 
+    suspend fun setMemberAvatar(id: String, avatar: String?) {
+        memberDao.setAvatar(id, avatar, System.currentTimeMillis())
+    }
+
     suspend fun deleteMember(id: String) {
         memberDao.softDelete(id, System.currentTimeMillis())
     }

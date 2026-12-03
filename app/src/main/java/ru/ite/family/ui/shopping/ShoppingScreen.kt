@@ -49,7 +49,8 @@ import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
-import ru.ite.family.ui.components.SectionHeader
+import ru.ite.family.util.dayMonthYear
+import ru.ite.family.util.toLocalDate
 
 @Composable
 fun ShoppingScreen(
@@ -94,7 +95,7 @@ fun ShoppingScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Покупки",
+                        if (archiveView) "Покупки — Архив" else "Покупки",
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
@@ -108,10 +109,6 @@ fun ShoppingScreen(
             }
 
             if (archiveView) {
-                item {
-                    Spacer(Modifier.height(4.dp))
-                    SectionHeader("Архив")
-                }
                 items(archived, key = { it.card.id }) { card ->
                     ShoppingCardRow(
                         card = card,
@@ -123,11 +120,6 @@ fun ShoppingScreen(
                     )
                 }
             } else {
-                item {
-                    Spacer(Modifier.height(4.dp))
-                    SectionHeader("Активные")
-                }
-
                 if (active.isEmpty()) {
                     item { EmptyHint("Создайте список — и в магазин") }
                 } else {
@@ -212,7 +204,13 @@ private fun ShoppingCardRow(
                     textDecoration = if (card.card.status == "archived") TextDecoration.LineThrough else null,
                 )
                 Text(
-                    if (total == 0) "Пусто" else "Куплено $checked из $total",
+                    buildString {
+                        append(if (total == 0) "Пусто" else "Куплено $checked из $total")
+                        card.card.archivedAt?.let { archivedAt ->
+                            append(" · в архиве с ")
+                            append(archivedAt.toLocalDate().dayMonthYear())
+                        }
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

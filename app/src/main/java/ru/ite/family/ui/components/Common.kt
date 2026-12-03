@@ -2,11 +2,13 @@ package ru.ite.family.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,14 +21,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import android.graphics.BitmapFactory
+import android.util.Base64
 import java.time.LocalDate
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventEntity
@@ -41,21 +49,39 @@ import ru.ite.family.util.toLocalDate
 import ru.ite.family.util.toLocalDateTime
 
 @Composable
-fun MemberAvatar(member: MemberEntity, size: Dp = 28.dp) {
+fun MemberAvatar(member: MemberEntity, size: Dp = 38.dp, modifier: Modifier = Modifier) {
+    val photo = remember(member.avatar) { decodeAvatar(member.avatar) }
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(size)
             .clip(CircleShape)
             .background(Color(member.color.toInt())),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = member.name.take(1).uppercase(),
-            color = Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
+        if (photo != null) {
+            Image(
+                bitmap = photo,
+                contentDescription = member.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = member.name.take(1).uppercase(),
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
+}
+
+private fun decodeAvatar(avatar: String?): ImageBitmap? {
+    if (avatar.isNullOrBlank()) return null
+    return runCatching {
+        val bytes = Base64.decode(avatar, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
 }
 
 fun eventTimeLabel(event: EventEntity): String =
@@ -120,7 +146,7 @@ fun EventRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             participants.take(3).forEach { member ->
-                MemberAvatar(member, size = 24.dp)
+                MemberAvatar(member, size = 38.dp)
             }
         }
     }
@@ -193,7 +219,7 @@ fun TaskRow(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             item.assignees.take(3).forEach { member ->
-                MemberAvatar(member, size = 24.dp)
+                MemberAvatar(member, size = 38.dp)
             }
         }
     }

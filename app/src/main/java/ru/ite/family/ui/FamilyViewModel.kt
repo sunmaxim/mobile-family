@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.ite.family.FamilyApp
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventEntity
@@ -103,8 +105,14 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         repo.eventsBetween(today.startOfDayMillis(), today.plusDays(1).startOfDayMillis())
     }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Ближайшие 7 дней — вид «Неделя» на экране активностей. */
+    val weekEvents: StateFlow<List<EventWithParticipants>> = run {
+        val today = LocalDate.now()
+        repo.eventsBetween(today.startOfDayMillis(), today.plusDays(7).startOfDayMillis())
+    }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     init {
-        scope.launch { _syncState.value = sync.state() }
+        scope.launch { sync.stateFlow().collect { _syncState.value = it } }
         scope.launch { repo.ensureCategories() }
         scope.launch {
             repo.adults.collect { list ->
@@ -142,6 +150,24 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun renameMember(id: String, name: String) {
         scope.launch {
             repo.renameMember(id, name)
+            scheduleSync()
+        }
+    }
+
+    fun setMemberAvatar(id: String, avatar: String?) {
+        scope.launch {
+            repo.setMemberAvatar(id, avatar)
+            scheduleSync()
+        }
+    }
+
+    /** Фото из галереи → 256 px JPEG в base64 (без внешнего хранилища). */
+    fun setMemberAvatarFromUri(id: String, uri: android.net.Uri) {
+        scope.launch {
+            val avatar = withContext(Dispatchers.IO) {
+                ru.ite.family.util.avatarToBase64(getApplication(), uri)
+            } ?: return@launch
+            repo.setMemberAvatar(id, avatar)
             scheduleSync()
         }
     }

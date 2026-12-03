@@ -46,6 +46,9 @@ class SyncManager(
 
     suspend fun state(): SyncStateEntity? = dao.state()
 
+    /** Состояние из базы: обновляется и после фонового синка, не только ручного. */
+    fun stateFlow(): Flow<SyncStateEntity?> = dao.observeState()
+
     fun isConnected(): Boolean = tokenStore.load() != null
 
     /**
@@ -209,7 +212,7 @@ class SyncManager(
                 baseRevision = member.revision,
                 data = if (member.deletedAt == null) {
                     api.json.encodeToJsonElement(
-                        MemberDto(member.id, member.name, member.kind, hexColor(member.color)),
+                        MemberDto(member.id, member.name, member.kind, hexColor(member.color), member.avatar),
                     )
                 } else {
                     null

@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -179,7 +180,10 @@ private fun FamilyRoot(vm: FamilyViewModel) {
             startDestination = Dest.TODAY,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                // Внешний Scaffold уже учёл статус-бар и нижнюю панель;
+                // без этого экраны добавляют системные отступы второй раз.
+                .consumeWindowInsets(padding),
         ) {
             composable(Dest.TODAY) {
                 TodayScreen(

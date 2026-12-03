@@ -80,6 +80,7 @@ import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.SectionHeader
 import ru.ite.family.util.asTimeLabel
+import ru.ite.family.util.dayMonth
 import ru.ite.family.util.dayMonthYear
 import ru.ite.family.util.fullRelativeLabel
 import ru.ite.family.util.monthGrid
@@ -99,6 +100,7 @@ fun ActivitiesScreen(
     val month by vm.month.collectAsState()
     val selectedDate by vm.selectedDate.collectAsState()
     val events by vm.monthEvents.collectAsState()
+    val weekEvents by vm.weekEvents.collectAsState()
     val categories by vm.categories.collectAsState()
     val members by vm.members.collectAsState()
 
@@ -110,9 +112,12 @@ fun ActivitiesScreen(
     }
     val selectedEvents = events.filter { it.event.startsAt.toLocalDate() == selectedDate }
         .sortedBy { it.event.startsAt }
+    val today = LocalDate.now()
+    val weekDays = (0L..6L).map { today.plusDays(it) }
 
     var editorOpen by remember { mutableStateOf(false) }
     var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
+    var weekView by remember { mutableStateOf(false) }
 
     LaunchedEffect(startCreate) {
         if (startCreate) {
@@ -159,29 +164,85 @@ fun ActivitiesScreen(
                     eventDates = eventDates,
                     onSelect = { date ->
                         vm.selectDate(date)
+                        weekView = false
                         if (YearMonth.from(date) != month) vm.goToMonth(YearMonth.from(date))
                     },
                 )
             }
 
             item {
-                Spacer(Modifier.height(8.dp))
-                SectionHeader(selectedDate.fullRelativeLabel())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        colors = familyFilterChipColors(),
+                        selected = !weekView && selectedDate == today,
+                        onClick = {
+                            weekView = false
+                            vm.selectDate(today)
+                            if (YearMonth.from(today) != month) vm.goToMonth(YearMonth.from(today))
+                        },
+                        label = { Text("Сегодня") },
+                    )
+                    FilterChip(
+                        colors = familyFilterChipColors(),
+                        selected = weekView,
+                        onClick = { weekView = true },
+                        label = { Text("Неделя") },
+                    )
+                }
             }
 
-            if (selectedEvents.isEmpty()) {
-                item { EmptyHint("На этот день ничего нет") }
+            if (weekView) {
+                val weekItems = weekEvents.sortedBy { it.event.startsAt }
+                if (weekItems.isEmpty()) {
+                    item { EmptyHint("На этой неделе ничего нет") }
+                } else {
+                    weekDays.forEach { date ->
+                        val dayEvents = weekItems.filter { it.event.startsAt.toLocalDate() == date }
+                        if (dayEvents.isNotEmpty()) {
+                            item {
+                                Spacer(Modifier.height(8.dp))
+                                SectionHeader(
+                                    when (date) {
+                                        today -> "Сегодня, ${date.dayMonth()}"
+                                        today.plusDays(1) -> "Завтра, ${date.dayMonth()}"
+                                        else -> "${date.weekdayShort()}, ${date.dayMonth()}"
+                                    },
+                                )
+                            }
+                            items(dayEvents, key = { it.event.id }) { item ->
+                                EventRow(
+                                    event = item.event,
+                                    category = categoryById[item.event.categoryId],
+                                    participants = item.participants,
+                                    onClick = {
+                                        editorEvent = item
+                                        editorOpen = true
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
-                items(selectedEvents, key = { it.event.id }) { item ->
-                    EventRow(
-                        event = item.event,
-                        category = categoryById[item.event.categoryId],
-                        participants = item.participants,
-                        onClick = {
-                            editorEvent = item
-                            editorOpen = true
-                        },
-                    )
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    SectionHeader(selectedDate.fullRelativeLabel())
+                }
+
+                if (selectedEvents.isEmpty()) {
+                    item { EmptyHint("На этот день ничего нет") }
+                } else {
+                    items(selectedEvents, key = { it.event.id }) { item ->
+                        EventRow(
+                            event = item.event,
+                            category = categoryById[item.event.categoryId],
+                            participants = item.participants,
+                            onClick = {
+                                editorEvent = item
+                                editorOpen = true
+                            },
+                        )
+                    }
                 }
             }
             item { Spacer(Modifier.height(72.dp)) }

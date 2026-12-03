@@ -23,7 +23,9 @@ class FamilyApi(
         .build(),
     val json: Json = Json {
         ignoreUnknownKeys = true
-        explicitNulls = false
+        // null-поля должны уходить на сервер: иначе «Убрать фото» (avatar = null)
+        // и очистка дат/времени не доезжают — kotlinx их просто пропускает.
+        explicitNulls = true
         encodeDefaults = true
     },
 ) {
