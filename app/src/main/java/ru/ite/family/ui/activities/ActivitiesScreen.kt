@@ -700,44 +700,42 @@ internal fun EventEditorDialog(
                     }
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ScheduleField(
-                            label = "Дата",
-                            value = date.relativeDayLabel(),
-                            enabled = !locked,
-                            modifier = Modifier.weight(1f),
-                            onClick = { showDatePicker = true },
-                        )
-                        if (!allDay) {
-                            ScheduleField(
-                                label = "Время",
-                                value = LocalTime.of(hour, minute)
-                                    .format(ru.ite.family.util.timeFormatter),
-                                enabled = !locked,
-                                modifier = Modifier.weight(1f),
-                                onClick = { showTimePicker = true },
-                            )
-                        }
-                    }
+                    ScheduleField(
+                        label = "Дата",
+                        value = date.relativeDayLabel(),
+                        enabled = !locked,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { showDatePicker = true },
+                    )
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Напомнить", style = MaterialTheme.typography.bodyLarge)
+                            Text("Весь день", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                if (allDay) "В 09:00 дня события" else "За 24 часа до начала",
+                                if (allDay) "Время не указывается" else "Без конкретного времени",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         FamilySwitch(
-                            checked = reminderEnabled,
-                            onCheckedChange = { reminderEnabled = it },
+                            checked = allDay,
+                            onCheckedChange = { allDay = it },
                             enabled = !locked,
                         )
                     }
                 }
                 if (!allDay) {
+                    item {
+                        ScheduleField(
+                            label = "Время",
+                            value = LocalTime.of(hour, minute)
+                                .format(ru.ite.family.util.timeFormatter),
+                            enabled = !locked,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { showTimePicker = true },
+                        )
+                    }
                     item {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -890,6 +888,23 @@ internal fun EventEditorDialog(
                             "Вхождения создаются на 6 месяцев вперёд",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Напомнить", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (allDay) "В 09:00 дня события" else "За 24 часа до начала",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FamilySwitch(
+                            checked = reminderEnabled,
+                            onCheckedChange = { reminderEnabled = it },
+                            enabled = !locked,
                         )
                     }
                 }
