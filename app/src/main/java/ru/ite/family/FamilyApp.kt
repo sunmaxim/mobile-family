@@ -9,5 +9,6 @@ class FamilyApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        ru.ite.family.reminders.ReminderNotifications.ensureChannel(this)
     }
 }

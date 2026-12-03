@@ -1,5 +1,11 @@
 package ru.ite.family.ui.activities
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,9 +13,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -36,6 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextField
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,11 +68,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -67,6 +86,7 @@ import java.time.ZoneOffset
 import java.time.ZoneId
 import java.util.UUID
 import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.MemberEntity
@@ -74,6 +94,7 @@ import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.components.CategoryIcon
+import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.EventRow
 import ru.ite.family.ui.components.FamilySwitch
@@ -105,10 +126,13 @@ fun ActivitiesScreen(
     val members by vm.members.collectAsState()
 
     val categoryById = remember(categories) { categories.associateBy { it.id } }
-    val eventDates = remember(events) {
+    // Для каждого дня — цвет точки на каждое событие; часть может быть уже «Состоялось».
+    val eventDots = remember(events) {
         events.filter { it.event.status != "cancelled" }
-            .map { it.event.startsAt.toLocalDate() }
-            .toSet()
+            .groupBy { it.event.startsAt.toLocalDate() }
+            .mapValues { (_, dayEvents) ->
+                dayEvents.sortedBy { it.event.startsAt }.map { it.event.status == "done" }
+            }
     }
     val selectedEvents = events.filter { it.event.startsAt.toLocalDate() == selectedDate }
         .sortedBy { it.event.startsAt }
@@ -117,7 +141,17 @@ fun ActivitiesScreen(
 
     var editorOpen by remember { mutableStateOf(false) }
     var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
-    var weekView by remember { mutableStateOf(false) }
+    var view by remember {
+        mutableStateOf(
+            vm.activitiesView()
+                ?.let { name -> ActivitiesView.entries.firstOrNull { it.name == name } }
+                ?: ActivitiesView.DAY,
+        )
+    }
+    val setView: (ActivitiesView) -> Unit = { next ->
+        view = next
+        vm.setActivitiesView(next.name)
+    }
 
     LaunchedEffect(startCreate) {
         if (startCreate) {
@@ -161,10 +195,10 @@ fun ActivitiesScreen(
                 MonthGrid(
                     month = month,
                     selected = selectedDate,
-                    eventDates = eventDates,
+                    eventDots = eventDots,
                     onSelect = { date ->
                         vm.selectDate(date)
-                        weekView = false
+                        setView(ActivitiesView.DAY)
                         if (YearMonth.from(date) != month) vm.goToMonth(YearMonth.from(date))
                     },
                 )
@@ -174,9 +208,9 @@ fun ActivitiesScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         colors = familyFilterChipColors(),
-                        selected = !weekView && selectedDate == today,
+                        selected = view == ActivitiesView.DAY && selectedDate == today,
                         onClick = {
-                            weekView = false
+                            setView(ActivitiesView.DAY)
                             vm.selectDate(today)
                             if (YearMonth.from(today) != month) vm.goToMonth(YearMonth.from(today))
                         },
@@ -184,36 +218,72 @@ fun ActivitiesScreen(
                     )
                     FilterChip(
                         colors = familyFilterChipColors(),
-                        selected = weekView,
-                        onClick = { weekView = true },
+                        selected = view == ActivitiesView.WEEK,
+                        onClick = { setView(ActivitiesView.WEEK) },
                         label = { Text("Неделя") },
+                    )
+                    FilterChip(
+                        colors = familyFilterChipColors(),
+                        selected = view == ActivitiesView.MONTH,
+                        onClick = { setView(ActivitiesView.MONTH) },
+                        label = { Text("Месяц") },
                     )
                 }
             }
 
-            if (weekView) {
-                val weekItems = weekEvents.sortedBy { it.event.startsAt }
-                if (weekItems.isEmpty()) {
-                    item { EmptyHint("На этой неделе ничего нет") }
-                } else {
-                    weekDays.forEach { date ->
-                        val dayEvents = weekItems.filter { it.event.startsAt.toLocalDate() == date }
-                        if (dayEvents.isNotEmpty()) {
+            when (view) {
+                ActivitiesView.WEEK -> {
+                    val weekItems = weekEvents.sortedBy { it.event.startsAt }
+                    if (weekItems.isEmpty()) {
+                        item { EmptyHint("На этой неделе ничего нет") }
+                    } else {
+                        weekDays.forEach { date ->
+                            val dayEvents = weekItems.filter { it.event.startsAt.toLocalDate() == date }
+                            if (dayEvents.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(8.dp))
+                                    SectionHeader(
+                                        dayHeader(date, today),
+                                        titleStyle = MaterialTheme.typography.titleLarge,
+                                    )
+                                }
+                                items(dayEvents, key = { it.event.id }) { item ->
+                                    EventRow(
+                                        event = item.event,
+                                        category = categoryById[item.event.categoryId],
+                                        participants = item.participants,
+                                        ticketHolders = item.ticketHolders,
+                                        onClick = {
+                                            editorEvent = item
+                                            editorOpen = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                ActivitiesView.MONTH -> {
+                    val monthByDay = events
+                        .groupBy { it.event.startsAt.toLocalDate() }
+                        .toSortedMap()
+                    if (monthByDay.isEmpty()) {
+                        item { EmptyHint("В этом месяце ничего нет") }
+                    } else {
+                        monthByDay.forEach { (date, dayEvents) ->
                             item {
                                 Spacer(Modifier.height(8.dp))
                                 SectionHeader(
-                                    when (date) {
-                                        today -> "Сегодня, ${date.dayMonth()}"
-                                        today.plusDays(1) -> "Завтра, ${date.dayMonth()}"
-                                        else -> "${date.weekdayShort()}, ${date.dayMonth()}"
-                                    },
+                                    dayHeader(date, today),
+                                    titleStyle = MaterialTheme.typography.titleLarge,
                                 )
                             }
-                            items(dayEvents, key = { it.event.id }) { item ->
+                            items(dayEvents.sortedBy { it.event.startsAt }, key = { it.event.id }) { item ->
                                 EventRow(
                                     event = item.event,
                                     category = categoryById[item.event.categoryId],
                                     participants = item.participants,
+                                    ticketHolders = item.ticketHolders,
                                     onClick = {
                                         editorEvent = item
                                         editorOpen = true
@@ -223,25 +293,30 @@ fun ActivitiesScreen(
                         }
                     }
                 }
-            } else {
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    SectionHeader(selectedDate.fullRelativeLabel())
-                }
-
-                if (selectedEvents.isEmpty()) {
-                    item { EmptyHint("На этот день ничего нет") }
-                } else {
-                    items(selectedEvents, key = { it.event.id }) { item ->
-                        EventRow(
-                            event = item.event,
-                            category = categoryById[item.event.categoryId],
-                            participants = item.participants,
-                            onClick = {
-                                editorEvent = item
-                                editorOpen = true
-                            },
+                ActivitiesView.DAY -> {
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        SectionHeader(
+                            selectedDate.fullRelativeLabel(),
+                            titleStyle = MaterialTheme.typography.titleLarge,
                         )
+                    }
+
+                    if (selectedEvents.isEmpty()) {
+                        item { EmptyHint("На этот день ничего нет") }
+                    } else {
+                        items(selectedEvents, key = { it.event.id }) { item ->
+                            EventRow(
+                                event = item.event,
+                                category = categoryById[item.event.categoryId],
+                                participants = item.participants,
+                                ticketHolders = item.ticketHolders,
+                                onClick = {
+                                    editorEvent = item
+                                    editorOpen = true
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -250,14 +325,19 @@ fun ActivitiesScreen(
     }
 
     if (editorOpen) {
+        val seriesHint = remember(editorEvent, events) {
+            editorEvent?.let { detectSeriesHint(it.event, events.map { item -> item.event }) }
+        }
         EventEditorDialog(
+            vm = vm,
             initial = editorEvent,
             defaultDate = selectedDate,
             categories = categories,
             members = members.orEmpty(),
+            seriesHint = seriesHint,
             onDismiss = { editorOpen = false },
-            onSave = { event, participantIds ->
-                vm.saveEvent(event, participantIds)
+            onSave = { event, participantIds, ticketHolderIds ->
+                vm.saveEvent(event, participantIds, ticketHolderIds)
                 editorOpen = false
             },
             onDelete = { id ->
@@ -308,7 +388,7 @@ private fun WeekdayHeader() {
 private fun MonthGrid(
     month: YearMonth,
     selected: LocalDate,
-    eventDates: Set<LocalDate>,
+    eventDots: Map<LocalDate, List<Boolean>>,
     onSelect: (LocalDate) -> Unit,
 ) {
     val cells = remember(month) { monthGrid(month) }
@@ -319,8 +399,8 @@ private fun MonthGrid(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .aspectRatio(1f)
-                            .padding(2.dp),
+                            .height(40.dp)
+                            .padding(horizontal = 2.dp, vertical = 1.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (date != null) {
@@ -328,7 +408,7 @@ private fun MonthGrid(
                             val isToday = date == LocalDate.now()
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
                                     .then(
                                         when {
@@ -353,17 +433,28 @@ private fun MonthGrid(
                                     )
                                 }
                             }
-                            if (date in eventDates) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 26.dp)
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                            else MaterialTheme.colorScheme.primary,
-                                        ),
-                                )
+                            val dots = eventDots[date].orEmpty()
+                            if (dots.isNotEmpty()) {
+                                // Несколько событий в день — несколько точек; «Состоялось» — своя.
+                                Row(
+                                    modifier = Modifier.padding(top = 23.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    dots.take(4).forEach { isDone ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        isSelected -> MaterialTheme.colorScheme.onPrimary
+                                                        isDone -> MaterialTheme.colorScheme.secondary
+                                                        else -> MaterialTheme.colorScheme.primary
+                                                    },
+                                                ),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -375,18 +466,39 @@ private fun MonthGrid(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EventEditorDialog(
+internal fun EventEditorDialog(
+    vm: FamilyViewModel,
     initial: EventWithParticipants?,
     defaultDate: LocalDate,
     categories: List<CategoryEntity>,
     members: List<MemberEntity>,
+    seriesHint: Set<Int>?,
     onDismiss: () -> Unit,
-    onSave: (EventEntity, List<String>) -> Unit,
+    onSave: (EventEntity, List<String>, List<String>) -> Unit,
     onDelete: (String) -> Unit,
     onSetStatus: (String, String) -> Unit,
 ) {
     val event = initial?.event
+    val draftEventId = remember(initial) { event?.id ?: UUID.randomUUID().toString() }
     val context = LocalContext.current
+    var previewImage by remember { mutableStateOf<File?>(null) }
+    var attachmentToDelete by remember { mutableStateOf<EventAttachmentEntity?>(null) }
+    val attachments by vm.attachmentsFor(draftEventId)
+        .collectAsState(initial = emptyList())
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            vm.attachFile(draftEventId, uri)
+        }
+    }
+    val locked = event?.status == "done"
     val initialDateTime = event?.let { it.startsAt.toLocalDateTime() }
     val startDate = initialDateTime?.toLocalDate() ?: defaultDate
     val startTime = initialDateTime?.toLocalTime() ?: LocalTime.of(10, 0)
@@ -404,17 +516,22 @@ private fun EventEditorDialog(
         mutableStateOf(minutes !in listOf(30, 60, 90, 120, 180))
     }
     var allDay by remember(initial) { mutableStateOf(event?.allDay ?: false) }
-    var repeatType by remember(initial) {
+    var reminderEnabled by remember(initial) {
+        mutableStateOf(event?.reminderEnabled ?: true)
+    }
+    var repeatType by remember(initial, seriesHint) {
         mutableStateOf(
             when {
                 (event?.repeatMonthlyDay ?: 0) > 0 -> "monthly"
                 (event?.repeatWeekdays ?: 0) != 0 -> "weekly"
+                seriesHint != null -> "weekly"
                 else -> "none"
             },
         )
     }
-    var weekdays by remember(initial) {
-        mutableStateOf(maskToWeekdays(event?.repeatWeekdays ?: 0))
+    var weekdays by remember(initial, seriesHint) {
+        val mask = maskToWeekdays(event?.repeatWeekdays ?: 0)
+        mutableStateOf(if (mask.isNotEmpty()) mask else seriesHint ?: emptySet())
     }
     var monthlyDay by remember(initial) {
         mutableIntStateOf((event?.repeatMonthlyDay ?: 0).takeIf { it > 0 } ?: startDate.dayOfMonth)
@@ -425,35 +542,112 @@ private fun EventEditorDialog(
     val participantIds = remember(initial) {
         mutableStateOf(initial?.participants?.map { it.id }?.toSet() ?: emptySet())
     }
+    // R16: билеты могут держать несколько взрослых.
+    val adults = remember(members) { members.filter { it.kind == "adult" } }
+    val ticketHolderIds = remember(initial) {
+        mutableStateOf(initial?.ticketHolders?.map { it.id }?.toSet() ?: emptySet())
+    }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showSeriesChoice by remember { mutableStateOf(false) }
+
+    fun buildEvent(detachFromSeries: Boolean): EventEntity {
+        val start = if (allDay) {
+            date.startOfDayMillis()
+        } else {
+            date.atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        return EventEntity(
+            id = draftEventId,
+            categoryId = categoryId!!,
+            title = title.trim(),
+            placeName = place.trim(),
+            address = address.trim(),
+            startsAt = start,
+            durationMin = duration.toIntOrNull() ?: 60,
+            allDay = allDay,
+            note = note.trim(),
+            status = event?.status ?: "planned",
+            seriesId = if (detachFromSeries) null else event?.seriesId,
+            repeatWeekdays = if (!detachFromSeries && repeatType == "weekly") {
+                weekdaysToMask(weekdays)
+            } else {
+                0
+            },
+            repeatMonthlyDay = if (!detachFromSeries && repeatType == "monthly") monthlyDay else 0,
+            repeatUntilEpochDay = if (!detachFromSeries && repeatType != "none") {
+                date.plusMonths(6).toEpochDay()
+            } else {
+                null
+            },
+            reminderEnabled = reminderEnabled,
+            revision = event?.revision ?: 0,
+            createdAt = event?.createdAt ?: System.currentTimeMillis(),
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    val isSeries = event != null &&
+        repeatType != "none" &&
+        (event.seriesId != null || event.repeatWeekdays != 0 ||
+            event.repeatMonthlyDay > 0 || seriesHint != null)
+
+    val closeEditor: () -> Unit = {
+        if (event == null) vm.discardDraftAttachments(draftEventId)
+        onDismiss()
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = closeEditor,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            shape = RoundedCornerShape(24.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            LazyColumn(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         if (event == null) "Новое событие" else "Событие",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = closeEditor) { Text("Отмена") }
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                if (locked) {
+                    item {
+                        Text(
+                            "Событие отмечено как состоявшееся — параметры заблокированы. " +
+                                "Снимите отметку, чтобы изменить.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 item {
                     FamilyTextField(
                         value = title,
                         onValueChange = { title = it },
                         label = { Text("Название") },
+                        enabled = !locked,
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
@@ -467,6 +661,7 @@ private fun EventEditorDialog(
                             FilterChip(
                             colors = familyFilterChipColors(),
                                 selected = categoryId == category.id,
+                                enabled = !locked,
                                 onClick = { categoryId = category.id },
                                 label = { Text(category.name) },
                                 leadingIcon = {
@@ -490,6 +685,7 @@ private fun EventEditorDialog(
                             FilterChip(
                                 colors = familyFilterChipColors(),
                                 selected = member.id in participantIds.value,
+                                enabled = !locked,
                                 onClick = {
                                     participantIds.value = if (member.id in participantIds.value) {
                                         participantIds.value - member.id
@@ -504,30 +700,61 @@ private fun EventEditorDialog(
                     }
                 }
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { showDatePicker = true }) {
-                            Text("Дата: ${date.fullRelativeLabel()}")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ScheduleField(
+                            label = "Дата",
+                            value = date.relativeDayLabel(),
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                            onClick = { showDatePicker = true },
+                        )
+                        if (!allDay) {
+                            ScheduleField(
+                                label = "Время",
+                                value = LocalTime.of(hour, minute)
+                                    .format(ru.ite.family.util.timeFormatter),
+                                enabled = !locked,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showTimePicker = true },
+                            )
                         }
                     }
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Весь день", modifier = Modifier.weight(1f))
-                        FamilySwitch(checked = allDay, onCheckedChange = { allDay = it })
+                        Column(Modifier.weight(1f)) {
+                            Text("Напомнить", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (allDay) "В 09:00 дня события" else "За 24 часа до начала",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FamilySwitch(
+                            checked = reminderEnabled,
+                            onCheckedChange = { reminderEnabled = it },
+                            enabled = !locked,
+                        )
                     }
                 }
                 if (!allDay) {
                     item {
-                        TextButton(onClick = {
-                            android.app.TimePickerDialog(
-                                context,
-                                { _, h, m -> hour = h; minute = m },
-                                hour,
-                                minute,
-                                true,
-                            ).show()
-                        }) {
-                            Text("Время: ${LocalTime.of(hour, minute).format(ru.ite.family.util.timeFormatter)}")
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(9, 10, 12, 15, 18, 20).forEach { presetHour ->
+                                FilterChip(
+                                    colors = familyFilterChipColors(),
+                                    selected = hour == presetHour && minute == 0,
+                                    enabled = !locked,
+                                    onClick = {
+                                        hour = presetHour
+                                        minute = 0
+                                    },
+                                    label = { Text("%02d:00".format(presetHour)) },
+                                )
+                            }
                         }
                     }
                     item {
@@ -547,6 +774,7 @@ private fun EventEditorDialog(
                                 FilterChip(
                                     colors = familyFilterChipColors(),
                                     selected = !customDuration && duration.toIntOrNull() == minutes,
+                                    enabled = !locked,
                                     onClick = {
                                         duration = minutes.toString()
                                         customDuration = false
@@ -557,6 +785,7 @@ private fun EventEditorDialog(
                             FilterChip(
                                 colors = familyFilterChipColors(),
                                 selected = customDuration,
+                                enabled = !locked,
                                 onClick = { customDuration = true },
                                 label = { Text("Другое") },
                             )
@@ -570,6 +799,7 @@ private fun EventEditorDialog(
                                 label = { Text("Минут") },
                                 modifier = Modifier.width(140.dp),
                                 singleLine = true,
+                                enabled = !locked,
                             )
                         }
                     }
@@ -588,6 +818,7 @@ private fun EventEditorDialog(
                             FilterChip(
                                 colors = familyFilterChipColors(),
                                 selected = repeatType == value,
+                                enabled = !locked,
                                 onClick = {
                                     repeatType = value
                                     if (value == "weekly" && weekdays.isEmpty()) {
@@ -598,6 +829,18 @@ private fun EventEditorDialog(
                                 label = { Text(label) },
                             )
                         }
+                    }
+                }
+                if (seriesHint != null && event != null &&
+                    event.seriesId == null && event.repeatWeekdays == 0 &&
+                    event.repeatMonthlyDay == 0
+                ) {
+                    item {
+                        Text(
+                            "Похоже, это событие из серии — проверьте дни повтора.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 if (repeatType == "weekly") {
@@ -612,6 +855,7 @@ private fun EventEditorDialog(
                                     FilterChip(
                                         colors = familyFilterChipColors(),
                                         selected = day in weekdays,
+                                        enabled = !locked,
                                         onClick = {
                                             weekdays = if (day in weekdays) {
                                                 weekdays - day
@@ -636,6 +880,7 @@ private fun EventEditorDialog(
                             label = { Text("День месяца") },
                             modifier = Modifier.width(160.dp),
                             singleLine = true,
+                            enabled = !locked,
                         )
                     }
                 }
@@ -655,6 +900,7 @@ private fun EventEditorDialog(
                         label = { Text("Место") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
+                        enabled = !locked,
                     )
                 }
                 item {
@@ -664,6 +910,7 @@ private fun EventEditorDialog(
                         label = { Text("Адрес (откроется в навигаторе)") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
+                        enabled = !locked,
                     )
                 }
                 item {
@@ -673,68 +920,157 @@ private fun EventEditorDialog(
                         label = { Text("Заметка") },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
+                        enabled = !locked,
                     )
                 }
-                if (event != null) {
-                    item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { onSetStatus(event.id, "done") }) { Text("Состоялось") }
-                            TextButton(onClick = { onSetStatus(event.id, "cancelled") }) { Text("Отменить") }
-                            TextButton(onClick = { onSetStatus(event.id, "planned") }) { Text("Запланировать") }
+                item {
+                    // Держателей билетов можно отметить у любого события: билеты бывают
+                    // не только в категории «Билеты» (например, «Театр»).
+                    Text("Билеты у", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        adults.forEach { member ->
+                            FilterChip(
+                                colors = familyFilterChipColors(),
+                                selected = member.id in ticketHolderIds.value,
+                                enabled = !locked,
+                                onClick = {
+                                    ticketHolderIds.value = if (member.id in ticketHolderIds.value) {
+                                        ticketHolderIds.value - member.id
+                                    } else {
+                                        ticketHolderIds.value + member.id
+                                    }
+                                },
+                                label = { Text(member.name) },
+                                leadingIcon = { MemberAvatar(member, size = 20.dp) },
+                            )
                         }
                     }
                 }
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (event != null) {
-                            TextButton(onClick = { confirmDelete = true }) {
-                                Text("Удалить", color = MaterialTheme.colorScheme.error)
+                    Text("Вложения", style = MaterialTheme.typography.labelLarge)
+                    if (attachments.isEmpty()) {
+                        Text(
+                            "Пока нет файлов",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    attachments.forEach { attachment ->
+                        AttachmentRow(
+                            attachment = attachment,
+                            canDelete = !locked,
+                            onDownload = {
+                                vm.downloadAttachment(attachment.id) { }
+                            },
+                            onOpen = {
+                                vm.downloadAttachment(attachment.id) { file ->
+                                    if (attachment.contentType.startsWith("image/")) {
+                                        previewImage = file
+                                    } else {
+                                        openFile(context, file, attachment.contentType)
+                                    }
+                                }
+                            },
+                            onDelete = { attachmentToDelete = attachment },
+                        )
+                    }
+                    if (!locked) {
+                        TextButton(
+                            onClick = {
+                                filePicker.launch(
+                                    arrayOf("application/pdf", "image/jpeg", "image/png"),
+                                )
+                            },
+                        ) {
+                            Icon(Icons.Default.AttachFile, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Прикрепить файл")
+                        }
+                    }
+                }
+                if (event != null) {
+                    item {
+                        when (event.status) {
+                            "done" -> Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Состоялось",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            "cancelled" -> Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Отменено",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                TextButton(
+                                    onClick = { onSetStatus(event.id, "planned") },
+                                ) { Text("Запланировать") }
+                            }
+                            else -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(
+                                    onClick = { onSetStatus(event.id, "done") },
+                                ) { Text("Состоялось") }
+                                TextButton(
+                                    onClick = { onSetStatus(event.id, "cancelled") },
+                                ) { Text("Отменить") }
                             }
                         }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onDismiss) { Text("Отмена") }
-                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (event != null) {
+                        TextButton(onClick = { confirmDelete = true }) {
+                            Text("Удалить", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (locked && event != null) {
+                        Button(onClick = { onSetStatus(event.id, "planned") }) {
+                            Text("Снять отметку")
+                        }
+                    } else {
                         Button(
                             enabled = title.isNotBlank() && categoryId != null,
                             onClick = {
-                                val start = if (allDay) {
-                                    date.startOfDayMillis()
+                                if (isSeries) {
+                                    showSeriesChoice = true
                                 } else {
-                                    date.atTime(hour, minute).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                                    onSave(
+                                        buildEvent(
+                                            detachFromSeries = event != null && repeatType == "none",
+                                        ),
+                                        participantIds.value.toList(),
+                                        ticketHolderIds.value.toList(),
+                                    )
                                 }
-                                onSave(
-                                    EventEntity(
-                                        id = event?.id ?: UUID.randomUUID().toString(),
-                                        categoryId = categoryId!!,
-                                        title = title.trim(),
-                                        placeName = place.trim(),
-                                        address = address.trim(),
-                                        startsAt = start,
-                                        durationMin = duration.toIntOrNull() ?: 60,
-                                        allDay = allDay,
-                                        note = note.trim(),
-                                        status = event?.status ?: "planned",
-                                        seriesId = event?.seriesId,
-                                        repeatWeekdays = if (repeatType == "weekly") {
-                                            weekdaysToMask(weekdays)
-                                        } else {
-                                            0
-                                        },
-                                        repeatMonthlyDay = if (repeatType == "monthly") monthlyDay else 0,
-                                        repeatUntilEpochDay = if (repeatType != "none") {
-                                            date.plusMonths(6).toEpochDay()
-                                        } else {
-                                            null
-                                        },
-                                        createdAt = event?.createdAt ?: System.currentTimeMillis(),
-                                        updatedAt = System.currentTimeMillis(),
-                                    ),
-                                    participantIds.value.toList(),
-                                )
                             },
                         ) {
                             Text("Сохранить")
@@ -765,6 +1101,19 @@ private fun EventEditorDialog(
         }
     }
 
+    if (showTimePicker) {
+        FamilyTimePickerDialog(
+            initialHour = hour,
+            initialMinute = minute,
+            onDismiss = { showTimePicker = false },
+            onConfirm = { h, m ->
+                hour = h
+                minute = m
+                showTimePicker = false
+            },
+        )
+    }
+
     if (confirmDelete && event != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -776,8 +1125,243 @@ private fun EventEditorDialog(
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } },
         )
     }
+
+    previewImage?.let { file ->
+        ImagePreviewDialog(file = file, onDismiss = { previewImage = null })
+    }
+
+    attachmentToDelete?.let { attachment ->
+        ConfirmDialog(
+            title = "Удалить вложение?",
+            text = "«${attachment.filename}» будет удалено из события.",
+            onConfirm = { vm.deleteAttachment(attachment.id) },
+            onDismiss = { attachmentToDelete = null },
+        )
+    }
+
+    if (showSeriesChoice && event != null) {
+        AlertDialog(
+            onDismissRequest = { showSeriesChoice = false },
+            title = { Text("Изменить серию") },
+            text = { Text("«${event.title}» повторяется. Что изменить?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showSeriesChoice = false
+                        onSave(
+                            buildEvent(detachFromSeries = true),
+                            participantIds.value.toList(),
+                            ticketHolderIds.value.toList(),
+                        )
+                    },
+                ) { Text("Только это") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            showSeriesChoice = false
+                            onSave(
+                                buildEvent(detachFromSeries = false),
+                                participantIds.value.toList(),
+                                ticketHolderIds.value.toList(),
+                            )
+                        },
+                    ) { Text("Всю серию") }
+                    TextButton(onClick = { showSeriesChoice = false }) { Text("Отмена") }
+                }
+            },
+        )
+    }
 }
 
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FamilyTimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val state = rememberTimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = true,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Время") },
+        text = { TimePicker(state = state) },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text("Ок") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun ScheduleField(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier.then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                },
+            )
+        }
+    }
+}
+
+private enum class ActivitiesView { DAY, WEEK, MONTH }
+
+private fun dayHeader(date: LocalDate, today: LocalDate): String = when (date) {
+    today -> "Сегодня, ${date.dayMonth()}"
+    today.plusDays(1) -> "Завтра, ${date.dayMonth()}"
+    else -> "${date.weekdayShort()}, ${date.dayMonth()}"
+}
+
+@Composable
+private fun AttachmentRow(
+    attachment: EventAttachmentEntity,
+    canDelete: Boolean,
+    onDownload: () -> Unit,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Default.AttachFile,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(attachment.filename, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            Text(
+                formatSize(attachment.size),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (attachment.localPath != null) {
+                Text(
+                    "доступно офлайн",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        }
+        if (attachment.localPath == null) {
+            IconButton(onClick = onDownload) {
+                Icon(
+                    Icons.Default.Download,
+                    contentDescription = "Скачать для офлайна",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        if (canDelete) {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Удалить вложение",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImagePreviewDialog(file: File, onDismiss: () -> Unit) {
+    val bitmap = remember(file.path) {
+        BitmapFactory.decodeFile(file.path)?.asImageBitmap()
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Билет",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                )
+            }
+        }
+    }
+}
+
+private fun openFile(context: android.content.Context, file: File, mime: String) {
+    runCatching {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}
+
+private fun formatSize(bytes: Long): String =
+    if (bytes >= 1024 * 1024) {
+        "%.1f МБ".format(bytes / (1024.0 * 1024.0))
+    } else {
+        "${bytes / 1024} КБ"
+    }
+
+/** Старые вхождения могли потерять seriesId — узнаём серию по общим названию и времени. */
+private fun detectSeriesHint(event: EventEntity, all: List<EventEntity>): Set<Int>? {
+    if (event.seriesId != null || event.repeatWeekdays != 0 || event.repeatMonthlyDay > 0) {
+        return null
+    }
+    val time = event.startsAt.toLocalDateTime().toLocalTime()
+    val matches = all.filter { other ->
+        other.id != event.id &&
+            other.title == event.title &&
+            other.allDay == event.allDay &&
+            other.status != "cancelled" &&
+            (event.allDay || other.startsAt.toLocalDateTime().toLocalTime() == time)
+    }
+    if (matches.size < 2) return null
+    return (matches + event)
+        .map { it.startsAt.toLocalDateTime().dayOfWeek.value }
+        .toSet()
+}
 
 private fun maskToWeekdays(mask: Int): Set<Int> =
     (1..7).filter { mask and (1 shl (it - 1)) != 0 }.toSet()

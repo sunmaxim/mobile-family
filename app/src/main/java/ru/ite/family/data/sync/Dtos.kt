@@ -40,7 +40,13 @@ data class EventDto(
     @SerialName("all_day") val allDay: Boolean = false,
     val note: String = "",
     val status: String = "planned",
+    @SerialName("series_id") val seriesId: String? = null,
+    @SerialName("repeat_weekdays") val repeatWeekdays: Int = 0,
+    @SerialName("repeat_monthly_day") val repeatMonthlyDay: Int = 0,
+    @SerialName("repeat_until_epoch_day") val repeatUntilEpochDay: Long? = null,
+    @SerialName("reminder_enabled") val reminderEnabled: Boolean = true,
     @SerialName("participant_ids") val participantIds: List<String> = emptyList(),
+    @SerialName("ticket_holder_ids") val ticketHolderIds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -52,7 +58,20 @@ data class TaskDto(
     @SerialName("due_time") val dueTime: String? = null,
     val priority: String = "normal",
     val status: String = "open",
+    @SerialName("series_id") val seriesId: String? = null,
+    @SerialName("repeat_weekdays") val repeatWeekdays: Int = 0,
+    @SerialName("repeat_monthly_day") val repeatMonthlyDay: Int = 0,
+    @SerialName("repeat_until_epoch_day") val repeatUntilEpochDay: Long? = null,
     @SerialName("assignee_ids") val assigneeIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class AttachmentDto(
+    val id: String,
+    @SerialName("event_id") val eventId: String,
+    val filename: String,
+    @SerialName("content_type") val contentType: String,
+    val size: Long = 0,
 )
 
 @Serializable
@@ -157,4 +176,33 @@ data class JoinResponse(
     val cards: List<CardDto> = emptyList(),
     val items: List<ItemDto> = emptyList(),
     val events: List<EventDto> = emptyList(),
+)
+
+@Serializable
+data class FolderDto(
+    val id: String,
+    @SerialName("parent_id") val parentId: String? = null,
+    val name: String,
+    val depth: Int = 1,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+)
+
+@Serializable
+data class DocumentDto(
+    val id: String,
+    @SerialName("folder_id") val folderId: String? = null,
+    val name: String,
+    val mime: String = "",
+    val size: Long = 0,
+    val sha256: String = "",
+    val revision: Long = 0,
+    @SerialName("tag_ids") val tagIds: List<String> = emptyList(),
+    @SerialName("deleted_at") val deletedAt: String? = null,
+)
+
+@Serializable
+data class TagDto(
+    val id: String,
+    val name: String,
+    @SerialName("deleted_at") val deletedAt: String? = null,
 )

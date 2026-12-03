@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
@@ -46,6 +50,7 @@ import ru.ite.family.util.dayMonth
 import ru.ite.family.util.epochDayToLocalDate
 import ru.ite.family.util.relativeDayLabel
 import ru.ite.family.util.toLocalDate
+import ru.ite.family.util.weekdayShort
 import ru.ite.family.util.toLocalDateTime
 
 @Composable
@@ -87,21 +92,12 @@ private fun decodeAvatar(avatar: String?): ImageBitmap? {
 fun eventTimeLabel(event: EventEntity): String =
     if (event.allDay) "Весь день" else event.startsAt.toLocalDateTime().toLocalTime().format(ru.ite.family.util.timeFormatter)
 
-fun eventSubtitle(event: EventEntity, category: CategoryEntity?): String {
-    val time = eventTimeLabel(event)
-    val place = event.placeName.ifBlank { event.address }
-    return listOfNotNull(
-        time.takeIf { it.isNotBlank() },
-        category?.name,
-        place.takeIf { it.isNotBlank() },
-    ).joinToString(" · ")
-}
-
 @Composable
 fun EventRow(
     event: EventEntity,
     category: CategoryEntity?,
     participants: List<MemberEntity> = emptyList(),
+    ticketHolders: List<MemberEntity> = emptyList(),
     showDate: Boolean = false,
     onClick: () -> Unit,
 ) {
@@ -128,21 +124,70 @@ fun EventRow(
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
+            // Дата и время — крупно и первой строкой: по ним чаще всего ищут событие.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = buildString {
+                        if (showDate) {
+                            // «Сб., 5 декабря»: в «Ближайших событиях» день недели важнее
+                            // относительных подписей — по нему планируют неделю.
+                            val date = event.startsAt.toLocalDate()
+                            append("${date.weekdayShort()}, ${date.dayMonth()}")
+                            append(" · ")
+                        }
+                        append(eventTimeLabel(event))
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (event.status == "done") {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        Icons.Default.CheckCircle,
+                        contentDescription = "Состоялось",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Состоялось",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                } else if (event.status == "cancelled") {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Отменено",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
             Text(
                 text = event.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 textDecoration = if (event.status == "cancelled") TextDecoration.LineThrough else null,
             )
-            Text(
-                text = if (showDate) {
-                    "${event.startsAt.toLocalDate().relativeDayLabel()} · ${eventSubtitle(event, category)}"
-                } else {
-                    eventSubtitle(event, category)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            val details = listOfNotNull(
+                category?.name,
+                event.placeName.ifBlank { event.address }.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (details.isNotBlank()) {
+                Text(
+                    text = details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (ticketHolders.isNotEmpty()) {
+                Text(
+                    text = "Билеты у: " + ticketHolders.joinToString(", ") { it.name },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             participants.take(3).forEach { member ->
@@ -226,13 +271,22 @@ fun TaskRow(
 }
 
 @Composable
-fun SectionHeader(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
+fun SectionHeader(
+    title: String,
+    titleStyle: TextStyle? = null,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(
+            title,
+            style = titleStyle ?: MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
         if (action != null && onAction != null) {
             TextButton(onClick = onAction) { Text(action) }
         }

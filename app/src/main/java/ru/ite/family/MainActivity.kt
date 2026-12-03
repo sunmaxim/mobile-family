@@ -1,9 +1,13 @@
 package ru.ite.family
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Badge
@@ -23,8 +28,12 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +41,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -55,14 +67,24 @@ private object Dest {
     const val ACTIVITIES = "activities"
     const val TASKS = "tasks"
     const val SHOPPING = "shopping"
+    const val DOCUMENTS = "documents"
     const val SETTINGS = "settings"
     const val CARD = "card/{cardId}"
     fun card(id: String) = "card/$id"
 }
 
 class MainActivity : ComponentActivity() {
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         enableEdgeToEdge()
         setContent {
             val vm: FamilyViewModel = viewModel()
@@ -106,10 +128,28 @@ private fun LoadingScreen() {
 @Composable
 private fun FamilyRoot(vm: FamilyViewModel) {
     val nav = rememberNavController()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val snackbarHost = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) {
+        vm.userMessage.collect { snackbarHost.showSnackbar(it) }
+    }
+
+    // Открыли приложение или вернулись в него — сразу тянем изменения,
+    // не дожидаясь 15-минутного worker'а. Повторы гасит throttle во ViewModel.
+    LaunchedEffect(Unit) { vm.syncOnResume() }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) vm.syncOnResume()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     var pendingCreate by remember { mutableStateOf<String?>(null) }
-    val topLevel = setOf(Dest.TODAY, Dest.ACTIVITIES, Dest.TASKS, Dest.SHOPPING)
+    val topLevel = setOf(Dest.TODAY, Dest.ACTIVITIES, Dest.TASKS, Dest.SHOPPING, Dest.DOCUMENTS)
     val todayEvents by vm.todayEvents.collectAsState()
     val tasks by vm.tasks.collectAsState()
     val cards by vm.cards.collectAsState()
@@ -128,6 +168,7 @@ private fun FamilyRoot(vm: FamilyViewModel) {
     )
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHost) },
         bottomBar = {
             if (route in topLevel) {
                 NavigationBar {
@@ -135,7 +176,7 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                         selected = route == Dest.TODAY,
                         onClick = { nav.navigateToTop(Dest.TODAY) },
                         icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                        label = { Text("Сегодня") },
+                        label = { Text("Сегодня", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         colors = navColors,
                     )
                     NavigationBarItem(
@@ -146,7 +187,7 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                                 Icon(Icons.Default.Event, contentDescription = null)
                             }
                         },
-                        label = { Text("Активности") },
+                        label = { Text("Активности", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         colors = navColors,
                     )
                     NavigationBarItem(
@@ -157,7 +198,14 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                                 Icon(Icons.Default.CheckCircle, contentDescription = null)
                             }
                         },
-                        label = { Text("Задачи") },
+                        label = { Text("Задачи", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
+                        colors = navColors,
+                    )
+                    NavigationBarItem(
+                        selected = route == Dest.DOCUMENTS,
+                        onClick = { nav.navigateToTop(Dest.DOCUMENTS) },
+                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                        label = { Text("Документы", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         colors = navColors,
                     )
                     NavigationBarItem(
@@ -168,7 +216,7 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                                 Icon(Icons.Default.ShoppingCart, contentDescription = null)
                             }
                         },
-                        label = { Text("Покупки") },
+                        label = { Text("Покупки", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         colors = navColors,
                     )
                 }
@@ -217,6 +265,9 @@ private fun FamilyRoot(vm: FamilyViewModel) {
                     startCreate = pendingCreate == "task",
                     onCreateHandled = { pendingCreate = null },
                 )
+            }
+            composable(Dest.DOCUMENTS) {
+                ru.ite.family.ui.documents.DocumentsScreen(vm)
             }
             composable(Dest.SHOPPING) {
                 ShoppingScreen(

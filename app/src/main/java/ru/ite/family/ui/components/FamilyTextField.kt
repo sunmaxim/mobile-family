@@ -21,6 +21,7 @@ fun FamilyTextField(
     placeholder: @Composable (() -> Unit)? = null,
     singleLine: Boolean = false,
     minLines: Int = 1,
+    enabled: Boolean = true,
 ) {
     val container = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     TextField(
@@ -31,6 +32,7 @@ fun FamilyTextField(
         placeholder = placeholder,
         singleLine = singleLine,
         minLines = minLines,
+        enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = container,

@@ -65,6 +65,15 @@ interface EventDao {
     )
     fun observeUpcoming(from: Long, limit: Int): Flow<List<EventWithParticipants>>
 
+    @Query("SELECT * FROM events WHERE id = :id")
+    suspend fun byId(id: String): EventEntity?
+
+    @Query(
+        "SELECT * FROM events WHERE deletedAt IS NULL AND status = 'planned' " +
+            "AND reminderEnabled = 1 ORDER BY startsAt",
+    )
+    suspend fun upcomingForReminders(): List<EventEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(event: EventEntity)
 
@@ -74,11 +83,23 @@ interface EventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addParticipants(participants: List<EventParticipantEntity>)
 
+    @Query("DELETE FROM event_ticket_holders WHERE eventId = :eventId")
+    suspend fun clearTicketHolders(eventId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addTicketHolders(holders: List<EventTicketHolderEntity>)
+
     @Transaction
-    suspend fun upsertWithParticipants(event: EventEntity, memberIds: List<String>) {
+    suspend fun upsertWithParticipants(
+        event: EventEntity,
+        memberIds: List<String>,
+        ticketHolderIds: List<String> = emptyList(),
+    ) {
         upsert(event)
         clearParticipants(event.id)
         addParticipants(memberIds.map { EventParticipantEntity(event.id, it) })
+        clearTicketHolders(event.id)
+        addTicketHolders(ticketHolderIds.map { EventTicketHolderEntity(event.id, it) })
     }
 
     @Query("UPDATE events SET status = :status, updatedAt = :now, pendingSync = 1 WHERE id = :id")
@@ -98,6 +119,36 @@ interface EventDao {
             "WHERE seriesId = :seriesId AND startsAt >= :from AND deletedAt IS NULL",
     )
     suspend fun softDeleteSeriesFrom(seriesId: String, from: Long, now: Long)
+}
+
+@Dao
+interface EventAttachmentDao {
+    @Query("SELECT * FROM event_attachments WHERE eventId = :eventId AND deletedAt IS NULL ORDER BY createdAt")
+    fun observeForEvent(eventId: String): Flow<List<EventAttachmentEntity>>
+
+    @Query("SELECT * FROM event_attachments WHERE id = :id")
+    suspend fun byId(id: String): EventAttachmentEntity?
+
+    @Query("SELECT * FROM event_attachments WHERE eventId = :eventId AND deletedAt IS NULL")
+    suspend fun forEvent(eventId: String): List<EventAttachmentEntity>
+
+    @Query("DELETE FROM event_attachments WHERE id = :id")
+    suspend fun hardDelete(id: String)
+
+    @Query("SELECT * FROM event_attachments WHERE pendingUpload = 1 AND deletedAt IS NULL")
+    suspend fun pendingUpload(): List<EventAttachmentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(attachment: EventAttachmentEntity)
+
+    @Query("UPDATE event_attachments SET pendingUpload = 0, revision = :revision WHERE id = :id")
+    suspend fun markUploaded(id: String, revision: Long)
+
+    @Query("UPDATE event_attachments SET localPath = :path WHERE id = :id")
+    suspend fun setLocalPath(id: String, path: String?)
+
+    @Query("UPDATE event_attachments SET deletedAt = :now WHERE id = :id")
+    suspend fun softDelete(id: String, now: Long)
 }
 
 @Dao
@@ -221,8 +272,17 @@ interface SyncDao {
     @Query("SELECT * FROM events WHERE pendingSync = 1")
     suspend fun pendingEvents(): List<EventEntity>
 
+    @Query("SELECT * FROM event_attachments WHERE id = :id")
+    suspend fun eventAttachment(id: String): EventAttachmentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertEventAttachment(attachment: EventAttachmentEntity)
+
     @Query("SELECT * FROM event_participants WHERE eventId = :eventId")
     suspend fun eventParticipants(eventId: String): List<EventParticipantEntity>
+
+    @Query("SELECT * FROM event_ticket_holders WHERE eventId = :eventId")
+    suspend fun eventTicketHolders(eventId: String): List<EventTicketHolderEntity>
 
     @Query("UPDATE tasks SET revision = :revision, pendingSync = 0 WHERE id = :id")
     suspend fun ackTask(id: String, revision: Long)
@@ -274,6 +334,12 @@ interface SyncDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addEventParticipants(participants: List<EventParticipantEntity>)
+
+    @Query("DELETE FROM event_ticket_holders WHERE eventId = :eventId")
+    suspend fun clearEventTicketHolders(eventId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addEventTicketHolders(holders: List<EventTicketHolderEntity>)
 
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun task(id: String): TaskEntity?
@@ -352,4 +418,118 @@ interface SyncDao {
 
     @Query("UPDATE events SET revision = :revision, pendingSync = :pending WHERE id = :id")
     suspend fun setEventSync(id: String, revision: Long, pending: Boolean)
+}
+
+@Dao
+interface DocumentDao {
+    @Query("SELECT * FROM folders WHERE deletedAt IS NULL ORDER BY name")
+    fun observeFolders(): Flow<List<FolderEntity>>
+
+    @Query("SELECT * FROM folders WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun observeTrashFolders(): Flow<List<FolderEntity>>
+
+    @Query(
+        "SELECT * FROM documents WHERE deletedAt IS NULL AND folderId IS :folderId " +
+            "ORDER BY name",
+    )
+    fun observeDocuments(folderId: String?): Flow<List<DocumentWithTags>>
+
+    @Query("SELECT * FROM documents WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun observeTrashDocuments(): Flow<List<DocumentWithTags>>
+
+    @Query("SELECT * FROM documents WHERE deletedAt IS NULL ORDER BY name")
+    fun observeAllDocuments(): Flow<List<DocumentWithTags>>
+
+    @Query("SELECT * FROM tags WHERE deletedAt IS NULL ORDER BY name")
+    fun observeTags(): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM documents WHERE id = :id")
+    suspend fun document(id: String): DocumentEntity?
+
+    @Query("SELECT * FROM folders WHERE id = :id")
+    suspend fun folder(id: String): FolderEntity?
+
+    @Query("SELECT * FROM folders WHERE deletedAt IS NULL")
+    suspend fun folders(): List<FolderEntity>
+
+    @Query("SELECT * FROM folders WHERE parentId IS :parentId AND deletedAt IS NULL")
+    suspend fun children(parentId: String?): List<FolderEntity>
+
+    @Query("SELECT * FROM documents WHERE folderId IS :folderId AND deletedAt IS NULL")
+    suspend fun documentsIn(folderId: String?): List<DocumentEntity>
+
+    @Query("SELECT * FROM tags WHERE name = :name AND deletedAt IS NULL LIMIT 1")
+    suspend fun tagByName(name: String): TagEntity?
+
+    @Query("SELECT * FROM tags WHERE id = :id")
+    suspend fun tag(id: String): TagEntity?
+
+    @Query("SELECT * FROM documents WHERE pendingUpload = 1 AND deletedAt IS NULL")
+    suspend fun pendingUploads(): List<DocumentEntity>
+
+    @Query("SELECT * FROM folders WHERE pendingSync = 1")
+    suspend fun pendingFolders(): List<FolderEntity>
+
+    @Query("SELECT * FROM documents WHERE pendingSync = 1")
+    suspend fun pendingDocuments(): List<DocumentEntity>
+
+    @Query("SELECT * FROM tags WHERE pendingSync = 1")
+    suspend fun pendingTags(): List<TagEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFolder(folder: FolderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDocument(document: DocumentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTag(tag: TagEntity)
+
+    @Query("SELECT * FROM document_tags WHERE documentId = :documentId")
+    suspend fun documentTags(documentId: String): List<DocumentTagEntity>
+
+    @Query("DELETE FROM document_tags WHERE documentId = :documentId")
+    suspend fun clearDocumentTags(documentId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addDocumentTags(tags: List<DocumentTagEntity>)
+
+    @Query("DELETE FROM documents WHERE id = :id")
+    suspend fun hardDeleteDocument(id: String)
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun hardDeleteFolder(id: String)
+
+    @Query("DELETE FROM tags WHERE id = :id")
+    suspend fun hardDeleteTag(id: String)
+
+    @Query("UPDATE folders SET revision = :revision, pendingSync = 0 WHERE id = :id")
+    suspend fun ackFolder(id: String, revision: Long)
+
+    @Query("UPDATE documents SET revision = :revision, pendingSync = 0 WHERE id = :id")
+    suspend fun ackDocument(id: String, revision: Long)
+
+    @Query("UPDATE tags SET revision = :revision, pendingSync = 0 WHERE id = :id")
+    suspend fun ackTag(id: String, revision: Long)
+
+    @Query("UPDATE documents SET localPath = :path WHERE id = :id")
+    suspend fun setLocalPath(id: String, path: String?)
+
+    @Query("UPDATE documents SET pendingUpload = 0, revision = :revision WHERE id = :id")
+    suspend fun ackUpload(id: String, revision: Long)
+
+    @Query("UPDATE folders SET revision = :revision, pendingSync = :pending WHERE id = :id")
+    suspend fun setFolderSync(id: String, revision: Long, pending: Boolean)
+
+    @Query("UPDATE documents SET revision = :revision, pendingSync = :pending WHERE id = :id")
+    suspend fun setDocumentSync(id: String, revision: Long, pending: Boolean)
+
+    @Query("UPDATE tags SET revision = :revision, pendingSync = :pending WHERE id = :id")
+    suspend fun setTagSync(id: String, revision: Long, pending: Boolean)
+
+    @Query("UPDATE folders SET pendingSync = 1")
+    suspend fun markAllFolders()
+
+    @Query("UPDATE tags SET pendingSync = 1")
+    suspend fun markAllTags()
 }

@@ -46,7 +46,7 @@ fun monthGrid(yearMonth: YearMonth): List<LocalDate?> {
 }
 
 fun LocalDate.weekdayShort(): String =
-    dayOfWeek.getDisplayName(TextStyle.SHORT, RU).replaceFirstChar { it.uppercase() }
+    dayOfWeek.getDisplayName(TextStyle.SHORT, RU).replaceFirstChar { it.uppercase() } + "."
 
 fun LocalDate.dayMonth(): String = format(dayMonthFormatter)
 

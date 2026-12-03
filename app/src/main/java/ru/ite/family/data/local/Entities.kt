@@ -48,6 +48,7 @@ data class EventEntity(
     val repeatWeekdays: Int = 0,
     val repeatMonthlyDay: Int = 0,
     val repeatUntilEpochDay: Long? = null,
+    val reminderEnabled: Boolean = true,
     val revision: Long = 0,
     val pendingSync: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
@@ -55,8 +56,28 @@ data class EventEntity(
     val deletedAt: Long? = null,
 )
 
+@Entity(tableName = "event_attachments", indices = [Index("eventId")])
+data class EventAttachmentEntity(
+    @PrimaryKey val id: String,
+    val eventId: String,
+    val filename: String,
+    val contentType: String,
+    val size: Long,
+    val localPath: String? = null,
+    val pendingUpload: Boolean = false,
+    val revision: Long = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+)
+
 @Entity(tableName = "event_participants", primaryKeys = ["eventId", "memberId"])
 data class EventParticipantEntity(
+    val eventId: String,
+    val memberId: String,
+)
+
+@Entity(tableName = "event_ticket_holders", primaryKeys = ["eventId", "memberId"])
+data class EventTicketHolderEntity(
     val eventId: String,
     val memberId: String,
 )
@@ -136,4 +157,51 @@ data class SyncConflictEntity(
     val localJson: String,
     val serverRevision: Long,
     val createdAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "folders", indices = [Index("parentId")])
+data class FolderEntity(
+    @PrimaryKey val id: String,
+    val parentId: String? = null,
+    val name: String,
+    val depth: Int = 1,
+    val revision: Long = 0,
+    val pendingSync: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+)
+
+@Entity(tableName = "documents", indices = [Index("folderId"), Index("name")])
+data class DocumentEntity(
+    @PrimaryKey val id: String,
+    val folderId: String? = null,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val sha256: String = "",
+    val localPath: String? = null,
+    val pendingUpload: Boolean = false,
+    val revision: Long = 0,
+    val pendingSync: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+)
+
+@Entity(tableName = "tags")
+data class TagEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val revision: Long = 0,
+    val pendingSync: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val deletedAt: Long? = null,
+)
+
+@Entity(tableName = "document_tags", primaryKeys = ["documentId", "tagId"])
+data class DocumentTagEntity(
+    val documentId: String,
+    val tagId: String,
 )

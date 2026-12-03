@@ -1,6 +1,12 @@
 package ru.ite.family.data
 
 import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.DocumentEntity
+import ru.ite.family.data.local.DocumentTagEntity
+import ru.ite.family.data.local.DocumentWithTags
+import ru.ite.family.data.local.FolderEntity
+import ru.ite.family.data.local.TagEntity
+import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.FamilyDatabase
@@ -21,6 +27,8 @@ class FamilyRepository(private val db: FamilyDatabase) {
     private val memberDao = db.memberDao()
     private val categoryDao = db.categoryDao()
     private val eventDao = db.eventDao()
+    private val attachmentDao = db.eventAttachmentDao()
+    private val documentDao = db.documentDao()
     private val taskDao = db.taskDao()
     private val shoppingDao = db.shoppingDao()
 
@@ -33,8 +41,214 @@ class FamilyRepository(private val db: FamilyDatabase) {
     fun eventsBetween(from: Long, to: Long): Flow<List<EventWithParticipants>> =
         eventDao.observeBetween(from, to)
 
+    fun attachmentsFor(eventId: String): Flow<List<EventAttachmentEntity>> =
+        attachmentDao.observeForEvent(eventId)
+
+    suspend fun attachment(id: String): EventAttachmentEntity? = attachmentDao.byId(id)
+
+    suspend fun attachmentsForEvent(eventId: String): List<EventAttachmentEntity> =
+        attachmentDao.forEvent(eventId)
+
+    suspend fun hardDeleteAttachment(id: String) = attachmentDao.hardDelete(id)
+
+    suspend fun saveAttachment(attachment: EventAttachmentEntity) = attachmentDao.upsert(attachment)
+
+    suspend fun setAttachmentPath(id: String, path: String?) = attachmentDao.setLocalPath(id, path)
+
     fun upcomingEvents(from: Long, limit: Int = 5): Flow<List<EventWithParticipants>> =
         eventDao.observeUpcoming(from, limit)
+
+    val folders: Flow<List<FolderEntity>> = documentDao.observeFolders()
+    val trashFolders: Flow<List<FolderEntity>> = documentDao.observeTrashFolders()
+    val trashDocuments: Flow<List<DocumentWithTags>> = documentDao.observeTrashDocuments()
+    val allDocuments: Flow<List<DocumentWithTags>> = documentDao.observeAllDocuments()
+    val tags: Flow<List<TagEntity>> = documentDao.observeTags()
+
+    fun documents(folderId: String?): Flow<List<DocumentWithTags>> =
+        documentDao.observeDocuments(folderId)
+
+    suspend fun folder(id: String): FolderEntity? = documentDao.folder(id)
+
+    suspend fun documentItem(id: String): DocumentEntity? = documentDao.document(id)
+
+    suspend fun documentTags(id: String): List<String> =
+        documentDao.documentTags(id).mapNotNull { documentDao.tag(it.tagId)?.name }
+
+    /** Создаёт папку, проверяя лимит в 5 уровней (BR-004 R1–R2). */
+    suspend fun createFolder(parentId: String?, name: String): FolderEntity {
+        val parent = parentId?.let { documentDao.folder(it) }
+        val depth = (parent?.depth ?: 0) + 1
+        require(depth <= 5) { "Папки можно вкладывать не глубже 5 уровней" }
+        val folder = FolderEntity(
+            id = UUID.randomUUID().toString(),
+            parentId = parent?.id,
+            name = name.trim().take(200),
+            depth = depth,
+            pendingSync = true,
+        )
+        documentDao.upsertFolder(folder)
+        return folder
+    }
+
+    suspend fun renameFolder(id: String, name: String) {
+        val folder = documentDao.folder(id) ?: return
+        documentDao.upsertFolder(
+            folder.copy(
+                name = name.trim().take(200),
+                updatedAt = System.currentTimeMillis(),
+                pendingSync = true,
+            ),
+        )
+    }
+
+    /** Перемещение с пересчётом глубины и проверкой поддерева. */
+    suspend fun moveFolder(id: String, parentId: String?) {
+        val folder = documentDao.folder(id) ?: return
+        val all = documentDao.folders().associateBy { it.id }
+        var cursor = parentId
+        while (cursor != null) {
+            require(cursor != id) { "Нельзя переместить папку внутрь себя" }
+            cursor = all[cursor]?.parentId
+        }
+        val newDepth = (parentId?.let { all[it]?.depth } ?: 0) + 1
+        val subtree = mutableListOf<FolderEntity>()
+        val stack = mutableListOf(folder)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeAt(stack.lastIndex)
+            subtree += current
+            val children = all.values.filter { it.parentId == current.id }
+            stack += children
+        }
+        val span = subtree.maxOf { it.depth } - folder.depth
+        require(newDepth + span <= 5) { "Папки можно вкладывать не глубже 5 уровней" }
+        val delta = newDepth - folder.depth
+        subtree.forEach { item ->
+            documentDao.upsertFolder(
+                item.copy(
+                    parentId = if (item.id == folder.id) parentId else item.parentId,
+                    depth = item.depth + delta,
+                    updatedAt = System.currentTimeMillis(),
+                    pendingSync = true,
+                ),
+            )
+        }
+    }
+
+    /** Удаление папки целиком: каскад на вложенные папки и файлы. */
+    suspend fun deleteFolder(id: String) {
+        val all = documentDao.folders().associateBy { it.id }
+        val now = System.currentTimeMillis()
+        val stack = mutableListOf(id)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeAt(stack.lastIndex)
+            documentDao.folder(current)?.let {
+                documentDao.upsertFolder(
+                    it.copy(deletedAt = now, updatedAt = now, pendingSync = true),
+                )
+            }
+            documentDao.documentsIn(current).forEach { document ->
+                documentDao.upsertDocument(
+                    document.copy(deletedAt = now, updatedAt = now, pendingSync = true),
+                )
+            }
+            stack += all.values.filter { it.parentId == current }.map { it.id }
+        }
+    }
+
+    suspend fun deleteDocument(id: String) {
+        val document = documentDao.document(id) ?: return
+        val now = System.currentTimeMillis()
+        documentDao.upsertDocument(
+            document.copy(deletedAt = now, updatedAt = now, pendingSync = true),
+        )
+    }
+
+    suspend fun renameDocument(id: String, name: String) {
+        val document = documentDao.document(id) ?: return
+        documentDao.upsertDocument(
+            document.copy(
+                name = name.trim().take(200),
+                updatedAt = System.currentTimeMillis(),
+                pendingSync = true,
+            ),
+        )
+    }
+
+    suspend fun moveDocument(id: String, folderId: String?) {
+        val document = documentDao.document(id) ?: return
+        documentDao.upsertDocument(
+            document.copy(
+                folderId = folderId,
+                updatedAt = System.currentTimeMillis(),
+                pendingSync = true,
+            ),
+        )
+    }
+
+    /** Теги по именам: недостающие создаются локально и уедут в синк. */
+    suspend fun setDocumentTags(id: String, names: List<String>) {
+        val document = documentDao.document(id) ?: return
+        val links = mutableListOf<DocumentTagEntity>()
+        names.map { it.trim().removePrefix("#").lowercase().take(60) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .forEach { name ->
+                val tag = documentDao.tagByName(name) ?: TagEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = name,
+                    pendingSync = true,
+                ).also { documentDao.upsertTag(it) }
+                links += DocumentTagEntity(id, tag.id)
+            }
+        documentDao.clearDocumentTags(id)
+        documentDao.addDocumentTags(links)
+        documentDao.upsertDocument(
+            document.copy(updatedAt = System.currentTimeMillis(), pendingSync = true),
+        )
+    }
+
+    /** Локальная запись файла: байты уедут отдельной загрузкой при синке. */
+    suspend fun addLocalDocument(
+        folderId: String?,
+        name: String,
+        mime: String,
+        size: Long,
+        localPath: String,
+    ): DocumentEntity {
+        val now = System.currentTimeMillis()
+        val document = DocumentEntity(
+            id = UUID.randomUUID().toString(),
+            folderId = folderId,
+            name = name.trim().take(200),
+            mime = mime,
+            size = size,
+            localPath = localPath,
+            pendingUpload = true,
+            createdAt = now,
+            updatedAt = now,
+        )
+        documentDao.upsertDocument(document)
+        return document
+    }
+
+    suspend fun setDocumentPath(id: String, path: String?) =
+        documentDao.setLocalPath(id, path)
+
+    /** Сколько объектов уйдёт в корзину вместе с папкой — для предупреждения. */
+    suspend fun folderContentsCount(id: String): Pair<Int, Int> {
+        val all = documentDao.folders()
+        val stack = mutableListOf(id)
+        var folderCount = 0
+        var fileCount = 0
+        while (stack.isNotEmpty()) {
+            val current = stack.removeAt(stack.lastIndex)
+            fileCount += documentDao.documentsIn(current).size
+            val children = all.filter { it.parentId == current }
+            folderCount += children.size
+            stack += children.map { it.id }
+        }
+        return folderCount to fileCount
+    }
 
     fun card(id: String): Flow<ShoppingCardWithItems?> = shoppingDao.observeCard(id)
 
@@ -105,10 +319,15 @@ class FamilyRepository(private val db: FamilyDatabase) {
         memberDao.softDelete(id, System.currentTimeMillis())
     }
 
-    suspend fun saveEvent(event: EventEntity, participantIds: List<String> = emptyList()) {
+    suspend fun saveEvent(
+        event: EventEntity,
+        participantIds: List<String> = emptyList(),
+        ticketHolderIds: List<String> = emptyList(),
+    ) {
         eventDao.upsertWithParticipants(
             event.copy(updatedAt = System.currentTimeMillis(), pendingSync = true),
             participantIds,
+            ticketHolderIds,
         )
     }
 
@@ -116,7 +335,11 @@ class FamilyRepository(private val db: FamilyDatabase) {
      * Создаёт/обновляет серию: будущие вхождения пересоздаются по правилу.
      * Повторяемость хранится в самих событиях (seriesId + правило), отдельной таблицы нет.
      */
-    suspend fun saveEventSeries(event: EventEntity, participantIds: List<String>) {
+    suspend fun saveEventSeries(
+        event: EventEntity,
+        participantIds: List<String>,
+        ticketHolderIds: List<String> = emptyList(),
+    ) {
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
         val seriesId = event.seriesId ?: UUID.randomUUID().toString()
@@ -139,19 +362,36 @@ class FamilyRepository(private val db: FamilyDatabase) {
             if (matches) {
                 val startsAt = date.atTime(time).atZone(zone).toInstant().toEpochMilli()
                 val existing = eventDao.findByStart(event.title, startsAt)
-                val base = existing ?: event.copy(id = UUID.randomUUID().toString(), createdAt = now)
+                val base = existing ?: event.copy(
+                    id = UUID.randomUUID().toString(),
+                    createdAt = now,
+                    revision = 0,
+                )
                 eventDao.upsertWithParticipants(
                     base.copy(
+                        // Правка серии должна разойтись по всем вхождениям,
+                        // а не только поменять расписание.
+                        categoryId = event.categoryId,
+                        title = event.title,
+                        placeName = event.placeName,
+                        address = event.address,
+                        durationMin = event.durationMin,
+                        allDay = event.allDay,
+                        note = event.note,
+                        status = existing?.status ?: event.status,
+                        reminderEnabled = event.reminderEnabled,
                         startsAt = startsAt,
                         seriesId = seriesId,
                         repeatWeekdays = event.repeatWeekdays,
                         repeatMonthlyDay = event.repeatMonthlyDay,
                         repeatUntilEpochDay = event.repeatUntilEpochDay,
+                        revision = existing?.revision ?: 0,
                         deletedAt = null,
                         pendingSync = true,
                         updatedAt = now,
                     ),
                     participantIds,
+                    ticketHolderIds,
                 )
             }
             date = date.plusDays(1)
@@ -165,6 +405,10 @@ class FamilyRepository(private val db: FamilyDatabase) {
     suspend fun deleteEvent(id: String) {
         eventDao.softDelete(id, System.currentTimeMillis())
     }
+
+    suspend fun upcomingForReminders(): List<EventEntity> = eventDao.upcomingForReminders()
+
+    suspend fun eventForReminder(id: String): EventEntity? = eventDao.byId(id)
 
     suspend fun saveTask(task: TaskEntity, assigneeIds: List<String>) {
         taskDao.upsertWithAssignees(task.copy(updatedAt = System.currentTimeMillis(), pendingSync = true), assigneeIds)
@@ -190,14 +434,24 @@ class FamilyRepository(private val db: FamilyDatabase) {
             }
             if (matches) {
                 val existing = taskDao.findByDueDate(task.title, date.toEpochDay())
-                val base = existing ?: task.copy(id = UUID.randomUUID().toString(), createdAt = now)
+                val base = existing ?: task.copy(
+                    id = UUID.randomUUID().toString(),
+                    createdAt = now,
+                    revision = 0,
+                )
                 taskDao.upsertWithAssignees(
                     base.copy(
+                        title = task.title,
+                        description = task.description,
+                        priority = task.priority,
+                        status = existing?.status ?: task.status,
                         dueDateEpochDay = date.toEpochDay(),
+                        dueTimeMinutes = task.dueTimeMinutes,
                         seriesId = seriesId,
                         repeatWeekdays = task.repeatWeekdays,
                         repeatMonthlyDay = task.repeatMonthlyDay,
                         repeatUntilEpochDay = task.repeatUntilEpochDay,
+                        revision = existing?.revision ?: 0,
                         deletedAt = null,
                         pendingSync = true,
                         updatedAt = now,

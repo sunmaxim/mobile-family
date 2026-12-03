@@ -22,6 +22,10 @@ class SyncWorker(
         if (!container.syncManager.isConnected()) return Result.success()
         return runCatching {
             container.syncManager.syncNow()
+            ru.ite.family.reminders.ReminderScheduler.refresh(
+                applicationContext,
+                container.repository.upcomingForReminders(),
+            )
             Result.success()
         }.getOrElse { Result.retry() }
     }

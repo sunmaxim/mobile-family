@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -48,6 +49,128 @@ class FamilyApi(
         post("$serverUrl/api/v1/sync", json.encodeToString(PushRequest(changes)), token) { body ->
             json.decodeFromString<PushResponse>(body)
         }
+
+    suspend fun uploadAttachment(
+        serverUrl: String,
+        token: String,
+        eventId: String,
+        attachmentId: String,
+        filename: String,
+        contentType: String,
+        bytes: ByteArray,
+    ): AttachmentDto = withContext(Dispatchers.IO) {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart(
+                "file",
+                filename,
+                bytes.toRequestBody(contentType.toMediaType()),
+            )
+            .build()
+        val request = Request.Builder()
+            .url("$serverUrl/api/v1/events/$eventId/attachments?attachment_id=$attachmentId")
+            .header("Authorization", "Bearer $token")
+            .post(body)
+            .build()
+        execute(request) { text -> json.decodeFromString<AttachmentDto>(text) }
+    }
+
+    suspend fun downloadAttachment(
+        serverUrl: String,
+        token: String,
+        attachmentId: String,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$serverUrl/api/v1/attachments/$attachmentId")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "HTTP ${response.code}: не удалось скачать файл")
+            }
+            response.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
+    suspend fun deleteAttachment(serverUrl: String, token: String, attachmentId: String) =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("$serverUrl/api/v1/attachments/$attachmentId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            execute(request) { }
+        }
+
+    suspend fun uploadDocument(
+        serverUrl: String,
+        token: String,
+        documentId: String,
+        folderId: String?,
+        name: String,
+        mime: String,
+        filename: String,
+        tags: List<String>,
+        bytes: ByteArray,
+    ): DocumentDto = withContext(Dispatchers.IO) {
+        val builder = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", filename, bytes.toRequestBody(mime.toMediaType()))
+            .addFormDataPart("document_id", documentId)
+            .addFormDataPart("name", name)
+        if (folderId != null) builder.addFormDataPart("folder_id", folderId)
+        if (tags.isNotEmpty()) builder.addFormDataPart("tags", tags.joinToString(","))
+        val request = Request.Builder()
+            .url("$serverUrl/api/v1/documents")
+            .header("Authorization", "Bearer $token")
+            .post(builder.build())
+            .build()
+        execute(request) { text -> json.decodeFromString<DocumentDto>(text) }
+    }
+
+    suspend fun downloadDocument(
+        serverUrl: String,
+        token: String,
+        documentId: String,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$serverUrl/api/v1/documents/$documentId/file")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw ApiException(response.code, "HTTP ${response.code}: не удалось скачать файл")
+            }
+            response.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
+    suspend fun restoreDocument(
+        serverUrl: String,
+        token: String,
+        documentId: String,
+    ): DocumentDto = post("$serverUrl/api/v1/documents/$documentId/restore", "{}", token) { body ->
+        json.decodeFromString<DocumentDto>(body)
+    }
+
+    suspend fun restoreFolder(
+        serverUrl: String,
+        token: String,
+        folderId: String,
+    ): FolderDto = post("$serverUrl/api/v1/folders/$folderId/restore", "{}", token) { body ->
+        json.decodeFromString<FolderDto>(body)
+    }
+
+    suspend fun emptyTrash(serverUrl: String, token: String) = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$serverUrl/api/v1/documents/trash")
+            .header("Authorization", "Bearer $token")
+            .delete()
+            .build()
+        execute(request) { }
+    }
 
     private suspend fun get(url: String, token: String?): PullResponse = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(url).get()

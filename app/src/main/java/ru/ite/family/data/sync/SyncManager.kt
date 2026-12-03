@@ -1,5 +1,6 @@
 package ru.ite.family.data.sync
 
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -14,8 +15,14 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.EventParticipantEntity
+import ru.ite.family.data.local.EventTicketHolderEntity
+import ru.ite.family.data.local.DocumentEntity
+import ru.ite.family.data.local.DocumentTagEntity
+import ru.ite.family.data.local.FolderEntity
+import ru.ite.family.data.local.TagEntity
 import ru.ite.family.data.local.FamilyDatabase
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.data.local.ShoppingCardEntity
@@ -38,6 +45,8 @@ class SyncManager(
     private val tokenStore: TokenStore,
 ) {
     private val dao = db.syncDao()
+    private val attachmentDao = db.eventAttachmentDao()
+    private val documentDao = db.documentDao()
     private val zone: ZoneId = ZoneId.systemDefault()
     private val mutex = Mutex()
 
@@ -139,6 +148,8 @@ class SyncManager(
         }
 
         val pulled = pullAll()
+        uploadPendingAttachmentsLocked()
+        uploadPendingDocumentsLocked()
         val current = dao.state() ?: state
         dao.saveState(
             current.copy(lastSyncAt = System.currentTimeMillis(), lastError = null),
@@ -172,12 +183,146 @@ class SyncManager(
         if (useMine) syncNowLocked()
     }
 
+    /**
+     * Применить собранный вручную гибрид: локальная запись получает данные пользователя,
+     * но ревизию сервера — следующий push пройдёт без нового конфликта.
+     */
+    suspend fun resolveConflictMerged(id: String, mergedJson: String) = mutex.withLock {
+        val conflict = dao.conflict(id) ?: return@withLock
+        val data = api.json.parseToJsonElement(mergedJson)
+        applyChange(
+            ChangeDto(
+                entity = conflict.entity,
+                entityId = conflict.entityId,
+                op = "update",
+                revision = conflict.serverRevision,
+                data = data,
+            ),
+        )
+        setSync(conflict.entity, conflict.entityId, conflict.serverRevision, pending = true)
+        dao.deleteConflict(id)
+        syncNowLocked()
+    }
+
+    private suspend fun uploadPendingAttachmentsLocked() {
+        val token = tokenStore.load() ?: return
+        val state = dao.state() ?: return
+        for (attachment in attachmentDao.pendingUpload()) {
+            val path = attachment.localPath ?: continue
+            runCatching {
+                val file = java.io.File(path)
+                if (!file.exists()) return@runCatching
+                api.uploadAttachment(
+                    serverUrl = state.serverUrl,
+                    token = token,
+                    eventId = attachment.eventId,
+                    attachmentId = attachment.id,
+                    filename = attachment.filename,
+                    contentType = attachment.contentType,
+                    bytes = file.readBytes(),
+                )
+                attachmentDao.markUploaded(attachment.id, 0)
+            }
+        }
+    }
+
+    private suspend fun uploadPendingDocumentsLocked() {
+        val token = tokenStore.load() ?: return
+        val state = dao.state() ?: return
+        for (document in documentDao.pendingUploads()) {
+            val path = document.localPath ?: continue
+            runCatching {
+                val file = File(path)
+                if (!file.exists()) return@runCatching
+                val tags = documentDao.documentTags(document.id)
+                    .mapNotNull { documentDao.tag(it.tagId)?.name }
+                val uploaded = api.uploadDocument(
+                    serverUrl = state.serverUrl,
+                    token = token,
+                    documentId = document.id,
+                    folderId = document.folderId,
+                    name = document.name,
+                    mime = document.mime,
+                    filename = file.name,
+                    tags = tags,
+                    bytes = file.readBytes(),
+                )
+                documentDao.ackUpload(document.id, document.revision)
+                // sha256/размер/тип приходят с сервера: без них следующая правка
+                // метаданных выглядит как конфликт по sha256.
+                documentDao.upsertDocument(
+                    document.copy(
+                        pendingUpload = false,
+                        pendingSync = false,
+                        mime = uploaded.mime.ifBlank { document.mime },
+                        size = if (uploaded.size > 0) uploaded.size else document.size,
+                        sha256 = uploaded.sha256,
+                        // Ревизия нужна сразу: иначе первая же правка метаданных
+                        // уйдёт с base_revision=0 и сервер ответит конфликтом.
+                        revision = uploaded.revision,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun uploadPendingDocuments() = mutex.withLock {
+        uploadPendingDocumentsLocked()
+    }
+
+    suspend fun downloadDocument(id: String): ByteArray {
+        val token = tokenStore.load() ?: error("Сервер не подключён")
+        val state = dao.state() ?: error("Сервер не подключён")
+        return api.downloadDocument(state.serverUrl, token, id)
+    }
+
+    suspend fun restoreDocument(id: String) = mutex.withLock {
+        val token = tokenStore.load() ?: error("Сервер не подключён")
+        val state = dao.state() ?: error("Сервер не подключён")
+        api.restoreDocument(state.serverUrl, token, id)
+        pullAll()
+    }
+
+    suspend fun restoreFolder(id: String) = mutex.withLock {
+        val token = tokenStore.load() ?: error("Сервер не подключён")
+        val state = dao.state() ?: error("Сервер не подключён")
+        api.restoreFolder(state.serverUrl, token, id)
+        pullAll()
+    }
+
+    suspend fun emptyTrash() = mutex.withLock {
+        val token = tokenStore.load() ?: error("Сервер не подключён")
+        val state = dao.state() ?: error("Сервер не подключён")
+        api.emptyTrash(state.serverUrl, token)
+        // Сервер прислал op=delete на очищенные записи — pull уберёт их локально.
+        pullAll()
+    }
+
+    suspend fun uploadPendingAttachments() = mutex.withLock {
+        uploadPendingAttachmentsLocked()
+    }
+
+    suspend fun downloadAttachment(id: String): ByteArray {
+        val token = tokenStore.load() ?: error("Сервер не подключён")
+        val state = dao.state() ?: error("Сервер не подключён")
+        return api.downloadAttachment(state.serverUrl, token, id)
+    }
+
+    suspend fun deleteAttachment(id: String) {
+        val token = tokenStore.load() ?: error("Сервер не подключён")
+        val state = dao.state() ?: error("Сервер не подключён")
+        runCatching { api.deleteAttachment(state.serverUrl, token, id) }
+        attachmentDao.softDelete(id, System.currentTimeMillis())
+    }
+
     private suspend fun markAllPending() {
         dao.markAllMembers()
         dao.markAllCategories()
         dao.markAllCards()
         dao.markAllItems()
         dao.markAllTasks()
+        documentDao.markAllFolders()
+        documentDao.markAllTags()
     }
 
     private suspend fun ack(entity: String, entityId: String, revision: Long) {
@@ -188,6 +333,9 @@ class SyncManager(
             "shopping_card" -> dao.ackCard(entityId, revision)
             "shopping_item" -> dao.ackItem(entityId, revision)
             "event" -> dao.ackEvent(entityId, revision)
+            "folder" -> documentDao.ackFolder(entityId, revision)
+            "document" -> documentDao.ackDocument(entityId, revision)
+            "tag" -> documentDao.ackTag(entityId, revision)
         }
     }
 
@@ -199,6 +347,9 @@ class SyncManager(
             "shopping_card" -> dao.setCardSync(entityId, revision, pending)
             "shopping_item" -> dao.setItemSync(entityId, revision, pending)
             "event" -> dao.setEventSync(entityId, revision, pending)
+            "folder" -> documentDao.setFolderSync(entityId, revision, pending)
+            "document" -> documentDao.setDocumentSync(entityId, revision, pending)
+            "tag" -> documentDao.setTagSync(entityId, revision, pending)
         }
     }
 
@@ -242,6 +393,7 @@ class SyncManager(
         }
         dao.pendingEvents().forEach { event ->
             val participants = dao.eventParticipants(event.id).map { it.memberId }
+            val ticketHolders = dao.eventTicketHolders(event.id).map { it.memberId }
             changes += ChangeDto(
                 entity = "event",
                 entityId = event.id,
@@ -260,12 +412,68 @@ class SyncManager(
                             allDay = event.allDay,
                             note = event.note,
                             status = event.status,
+                            seriesId = event.seriesId,
+                            repeatWeekdays = event.repeatWeekdays,
+                            repeatMonthlyDay = event.repeatMonthlyDay,
+                            repeatUntilEpochDay = event.repeatUntilEpochDay,
+                            reminderEnabled = event.reminderEnabled,
                             participantIds = participants,
+                            ticketHolderIds = ticketHolders,
                         ),
                     )
                 } else {
                     null
                 },
+            )
+        }
+        documentDao.pendingTags().forEach { tag ->
+            changes += ChangeDto(
+                entity = "tag",
+                entityId = tag.id,
+                op = opForEntity(tag.revision),
+                baseRevision = tag.revision,
+                data = api.json.encodeToJsonElement(
+                    TagDto(tag.id, tag.name, isoMillis(tag.deletedAt)),
+                ),
+            )
+        }
+        documentDao.pendingFolders().forEach { folder ->
+            changes += ChangeDto(
+                entity = "folder",
+                entityId = folder.id,
+                op = opForEntity(folder.revision),
+                baseRevision = folder.revision,
+                data = api.json.encodeToJsonElement(
+                    FolderDto(
+                        folder.id,
+                        folder.parentId,
+                        folder.name,
+                        folder.depth,
+                        isoMillis(folder.deletedAt),
+                    ),
+                ),
+            )
+        }
+        documentDao.pendingDocuments().filter { !it.pendingUpload }.forEach { document ->
+            val tagIds = documentDao.documentTags(document.id).map { it.tagId }
+            changes += ChangeDto(
+                entity = "document",
+                entityId = document.id,
+                op = opForEntity(document.revision),
+                baseRevision = document.revision,
+                data = api.json.encodeToJsonElement(
+                    DocumentDto(
+                        id = document.id,
+                        folderId = document.folderId,
+                        name = document.name,
+                        mime = document.mime,
+                        size = document.size,
+                        sha256 = document.sha256,
+                        revision = document.revision,
+                        tagIds = tagIds,
+                        deletedAt = isoMillis(document.deletedAt),
+                    ),
+                ),
             )
         }
         dao.pendingCards().forEach { card ->
@@ -324,6 +532,10 @@ class SyncManager(
                             },
                             priority = task.priority,
                             status = task.status,
+                            seriesId = task.seriesId,
+                            repeatWeekdays = task.repeatWeekdays,
+                            repeatMonthlyDay = task.repeatMonthlyDay,
+                            repeatUntilEpochDay = task.repeatUntilEpochDay,
                             assigneeIds = assignees,
                         ),
                     )
@@ -334,6 +546,9 @@ class SyncManager(
         }
         return changes
     }
+
+    /** Для документов удаление и восстановление идут обычным update с deleted_at. */
+    private fun opForEntity(revision: Long): String = if (revision == 0L) "insert" else "update"
 
     private fun opFor(deletedAt: Long?, revision: Long): String = when {
         deletedAt != null -> "delete"
@@ -446,10 +661,10 @@ class SyncManager(
                         },
                         priority = dto.priority,
                         status = dto.status,
-                        seriesId = existing?.seriesId,
-                        repeatWeekdays = existing?.repeatWeekdays ?: 0,
-                        repeatMonthlyDay = existing?.repeatMonthlyDay ?: 0,
-                        repeatUntilEpochDay = existing?.repeatUntilEpochDay,
+                        seriesId = dto.seriesId,
+                        repeatWeekdays = dto.repeatWeekdays,
+                        repeatMonthlyDay = dto.repeatMonthlyDay,
+                        repeatUntilEpochDay = dto.repeatUntilEpochDay,
                         revision = change.revision,
                         pendingSync = pending,
                         createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -488,10 +703,11 @@ class SyncManager(
                         allDay = dto.allDay,
                         note = dto.note,
                         status = dto.status,
-                        seriesId = existing?.seriesId,
-                        repeatWeekdays = existing?.repeatWeekdays ?: 0,
-                        repeatMonthlyDay = existing?.repeatMonthlyDay ?: 0,
-                        repeatUntilEpochDay = existing?.repeatUntilEpochDay,
+                        seriesId = dto.seriesId,
+                        repeatWeekdays = dto.repeatWeekdays,
+                        repeatMonthlyDay = dto.repeatMonthlyDay,
+                        repeatUntilEpochDay = dto.repeatUntilEpochDay,
+                        reminderEnabled = dto.reminderEnabled,
                         revision = change.revision,
                         pendingSync = pending,
                         createdAt = existing?.createdAt ?: System.currentTimeMillis(),
@@ -504,6 +720,109 @@ class SyncManager(
                         dto.participantIds.map { EventParticipantEntity(dto.id, it) },
                     )
                 }
+                dao.clearEventTicketHolders(dto.id)
+                if (dto.ticketHolderIds.isNotEmpty()) {
+                    dao.addEventTicketHolders(
+                        dto.ticketHolderIds.map { EventTicketHolderEntity(dto.id, it) },
+                    )
+                }
+            }
+            "event_attachment" -> {
+                val existing = dao.eventAttachment(change.entityId)
+                if (change.op == "delete" || data == null) {
+                    existing?.let {
+                        dao.insertEventAttachment(
+                            it.copy(deletedAt = System.currentTimeMillis()),
+                        )
+                    }
+                    return
+                }
+                val dto = api.json.decodeFromJsonElement<AttachmentDto>(data)
+                dao.insertEventAttachment(
+                    EventAttachmentEntity(
+                        id = dto.id,
+                        eventId = dto.eventId,
+                        filename = dto.filename,
+                        contentType = dto.contentType,
+                        size = dto.size,
+                        localPath = existing?.localPath,
+                        pendingUpload = existing?.pendingUpload ?: false,
+                        revision = change.revision,
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                    ),
+                )
+            }
+            "folder" -> {
+                val existing = documentDao.folder(change.entityId)
+                if (change.op == "delete" || data == null) {
+                    existing?.let { documentDao.hardDeleteFolder(it.id) }
+                    return
+                }
+                val dto = api.json.decodeFromJsonElement<FolderDto>(data)
+                documentDao.upsertFolder(
+                    FolderEntity(
+                        id = dto.id,
+                        parentId = dto.parentId,
+                        name = dto.name,
+                        depth = dto.depth,
+                        revision = change.revision,
+                        pendingSync = pending,
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis(),
+                        deletedAt = parseIsoMillis(dto.deletedAt),
+                    ),
+                )
+            }
+            "document" -> {
+                val existing = documentDao.document(change.entityId)
+                if (change.op == "delete" || data == null) {
+                    existing?.let {
+                        documentDao.clearDocumentTags(it.id)
+                        documentDao.hardDeleteDocument(it.id)
+                    }
+                    return
+                }
+                val dto = api.json.decodeFromJsonElement<DocumentDto>(data)
+                documentDao.upsertDocument(
+                    DocumentEntity(
+                        id = dto.id,
+                        folderId = dto.folderId,
+                        name = dto.name,
+                        mime = dto.mime,
+                        size = dto.size,
+                        sha256 = dto.sha256,
+                        localPath = existing?.localPath,
+                        pendingUpload = existing?.pendingUpload ?: false,
+                        revision = change.revision,
+                        pendingSync = pending,
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis(),
+                        deletedAt = parseIsoMillis(dto.deletedAt),
+                    ),
+                )
+                documentDao.clearDocumentTags(dto.id)
+                if (dto.tagIds.isNotEmpty()) {
+                    documentDao.addDocumentTags(dto.tagIds.map { DocumentTagEntity(dto.id, it) })
+                }
+            }
+            "tag" -> {
+                val existing = documentDao.tag(change.entityId)
+                if (change.op == "delete" || data == null) {
+                    existing?.let { documentDao.hardDeleteTag(it.id) }
+                    return
+                }
+                val dto = api.json.decodeFromJsonElement<TagDto>(data)
+                documentDao.upsertTag(
+                    TagEntity(
+                        id = dto.id,
+                        name = dto.name,
+                        revision = change.revision,
+                        pendingSync = pending,
+                        createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+                        updatedAt = System.currentTimeMillis(),
+                        deletedAt = parseIsoMillis(dto.deletedAt),
+                    ),
+                )
             }
             "shopping_card" -> {
                 val existing = dao.card(change.entityId)
@@ -585,6 +904,15 @@ class SyncManager(
             }
             "event" -> dao.event(entityId)?.let {
                 dao.insertEvent(it.copy(deletedAt = System.currentTimeMillis(), pendingSync = false))
+            }
+            "folder" -> documentDao.folder(entityId)?.let {
+                documentDao.hardDeleteFolder(it.id)
+            }
+            "document" -> documentDao.document(entityId)?.let {
+                documentDao.hardDeleteDocument(it.id)
+            }
+            "tag" -> documentDao.tag(entityId)?.let {
+                documentDao.hardDeleteTag(it.id)
             }
         }
     }

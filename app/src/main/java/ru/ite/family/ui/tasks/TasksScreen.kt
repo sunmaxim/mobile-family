@@ -497,6 +497,7 @@ private fun TaskEditorDialog(
                                         } else {
                                             null
                                         },
+                                        revision = task?.revision ?: 0,
                                         createdAt = task?.createdAt ?: System.currentTimeMillis(),
                                         updatedAt = System.currentTimeMillis(),
                                     ),

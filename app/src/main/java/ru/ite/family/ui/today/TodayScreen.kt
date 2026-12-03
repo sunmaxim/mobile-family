@@ -1,6 +1,8 @@
 package ru.ite.family.ui.today
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,9 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -26,6 +31,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,14 +42,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
-import ru.ite.family.data.local.EventEntity
+import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.ShoppingCardWithItems
 import ru.ite.family.data.local.TaskWithAssignees
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.activities.EventEditorDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.EventRow
 import ru.ite.family.ui.components.MemberAvatar
@@ -65,8 +76,11 @@ fun TodayScreen(
     val tasks by vm.tasks.collectAsState()
     val cards by vm.cards.collectAsState()
     val categories by vm.categories.collectAsState()
+    val members by vm.members.collectAsState()
     val conflictCount by vm.conflictCount.collectAsState()
     var showConflicts by remember { mutableStateOf(false) }
+    // Тап по событию открывает его карточку прямо на «Сегодня».
+    var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
 
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     val today = LocalDate.now()
@@ -126,7 +140,7 @@ fun TodayScreen(
                         )
                         Text(
                             "${today.weekdayShort()}, ${today.dayMonthYear()}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -177,12 +191,11 @@ fun TodayScreen(
                 item { EmptyHint("Пока ничего не запланировано") }
             } else {
                 items(events.take(3), key = { it.event.id }) { item ->
-                    EventRow(
-                        event = item.event,
+                    SwipeEventRow(
+                        item = item,
                         category = categoryById[item.event.categoryId],
-                        participants = item.participants,
-                        showDate = true,
-                        onClick = onOpenActivities,
+                        onOpen = { editorEvent = item },
+                        onStatus = { status -> vm.setEventStatus(item.event.id, status) },
                     )
                 }
             }
@@ -239,6 +252,102 @@ fun TodayScreen(
 
     if (showConflicts) {
         ConflictsDialog(vm, onDismiss = { showConflicts = false })
+    }
+
+    editorEvent?.let { current ->
+        EventEditorDialog(
+            vm = vm,
+            initial = current,
+            defaultDate = today,
+            categories = categories,
+            members = members.orEmpty(),
+            seriesHint = null,
+            onDismiss = { editorEvent = null },
+            onSave = { event, participantIds, ticketHolderIds ->
+                vm.saveEvent(event, participantIds, ticketHolderIds)
+                editorEvent = null
+            },
+            onDelete = { id ->
+                vm.deleteEvent(id)
+                editorEvent = null
+            },
+            onSetStatus = { id, status ->
+                vm.setEventStatus(id, status)
+                editorEvent = null
+            },
+        )
+    }
+}
+
+/**
+ * Строка события на «Сегодня»: свайп влево — «Состоялось», вправо — «Отменено».
+ * Строка не исчезает: статус меняется, карточка плавно возвращается на место.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeEventRow(
+    item: EventWithParticipants,
+    category: CategoryEntity?,
+    onOpen: () -> Unit,
+    onStatus: (String) -> Unit,
+) {
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.EndToStart -> onStatus("done")
+                SwipeToDismissBoxValue.StartToEnd -> onStatus("cancelled")
+                else -> {}
+            }
+            false
+        },
+    )
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            val done = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
+            val color = if (done) {
+                MaterialTheme.colorScheme.secondary
+            } else {
+                MaterialTheme.colorScheme.error
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(color.copy(alpha = 0.16f))
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (done) Arrangement.End else Arrangement.Start,
+            ) {
+                if (done) {
+                    Text("Состоялось", color = color, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Default.Check, contentDescription = null, tint = color)
+                } else {
+                    Icon(Icons.Default.Close, contentDescription = null, tint = color)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Отменить", color = color, fontWeight = FontWeight.Medium)
+                }
+            }
+        },
+    ) {
+        // Строка должна быть непрозрачной: иначе цвет свайп-фона просвечивает
+        // сквозь неё даже в покое («розовая» полоса на «Ближайших событиях»).
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            EventRow(
+                event = item.event,
+                category = category,
+                participants = item.participants,
+                ticketHolders = item.ticketHolders,
+                showDate = true,
+                onClick = onOpen,
+            )
+        }
     }
 }
 

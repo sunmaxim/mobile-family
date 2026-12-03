@@ -3,11 +3,15 @@ package ru.ite.family.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -16,7 +20,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ite.family.FamilyApp
+import android.net.Uri
+import android.provider.OpenableColumns
 import ru.ite.family.data.local.CategoryEntity
+import ru.ite.family.data.local.FolderEntity
+import ru.ite.family.data.local.DocumentWithTags
+import ru.ite.family.data.local.TagEntity
+import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.MemberEntity
@@ -39,6 +49,9 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = container.repository
     private val sync = container.syncManager
     private val scope = viewModelScope
+
+    fun attachmentsFor(eventId: String): kotlinx.coroutines.flow.Flow<List<EventAttachmentEntity>> =
+        repo.attachmentsFor(eventId)
 
     val members: StateFlow<List<MemberEntity>?> = repo.members
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
@@ -64,8 +77,13 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing
 
+    private val resumeSyncThrottle = ru.ite.family.data.sync.SyncThrottle()
+
     private val _syncMessage = MutableStateFlow<String?>(null)
     val syncMessage: StateFlow<String?> = _syncMessage
+
+    private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
 
     private val _syncState = MutableStateFlow<SyncStateEntity?>(null)
     val syncState: StateFlow<SyncStateEntity?> = _syncState
@@ -114,6 +132,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     init {
         scope.launch { sync.stateFlow().collect { _syncState.value = it } }
         scope.launch { repo.ensureCategories() }
+        scope.launch { refreshRemindersNow() }
         scope.launch {
             repo.adults.collect { list ->
                 val current = currentMemberId.value
@@ -264,6 +283,16 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         _syncMessage.value = null
     }
 
+    /**
+     * Тихий синк при открытии приложения или возврате в него.
+     * Троттлинг — не чаще раза в минуту, чтобы не дёргать сервер на каждый resume.
+     */
+    fun syncOnResume() {
+        if (!sync.isConnected()) return
+        if (!resumeSyncThrottle.tryAcquire(android.os.SystemClock.elapsedRealtime())) return
+        SyncScheduler.requestNow(getApplication())
+    }
+
     fun syncNow() {
         if (!sync.isConnected()) {
             _syncMessage.value = "Сервер не подключён"
@@ -282,13 +311,33 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
+                refreshRemindersNow()
             }
         }
     }
 
     fun resolveConflict(id: String, useMine: Boolean) {
         scope.launch {
-            sync.resolveConflict(id, useMine)
+            runCatching { sync.resolveConflict(id, useMine) }
+                .onSuccess {
+                    _userMessage.tryEmit(
+                        if (useMine) "Применена ваша версия" else "Применена версия с сервера",
+                    )
+                }
+                .onFailure {
+                    _userMessage.tryEmit(it.message ?: "Не удалось применить версию")
+                }
+            _syncState.value = sync.state()
+        }
+    }
+
+    fun resolveConflictMerged(id: String, mergedJson: String) {
+        scope.launch {
+            runCatching { sync.resolveConflictMerged(id, mergedJson) }
+                .onSuccess { _userMessage.tryEmit("Версии объединены") }
+                .onFailure {
+                    _userMessage.tryEmit(it.message ?: "Не удалось объединить версии")
+                }
             _syncState.value = sync.state()
         }
     }
@@ -306,23 +355,357 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun selectDate(date: LocalDate) { selectedDate.value = date }
     fun goToMonth(yearMonth: YearMonth) { month.value = yearMonth }
 
-    fun saveEvent(event: EventEntity, participantIds: List<String>) {
+    fun activitiesView(): String? = container.activitiesView()
+    fun setActivitiesView(name: String) = container.setActivitiesView(name)
+
+    fun attachFile(eventId: String, uri: android.net.Uri) {
         scope.launch {
-            if (event.repeatWeekdays != 0 || event.repeatMonthlyDay > 0) {
-                repo.saveEventSeries(event, participantIds)
-            } else {
-                repo.saveEvent(event, participantIds)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = getApplication<android.app.Application>().contentResolver
+                    val mime = resolver.getType(uri)?.lowercase().orEmpty()
+                    val allowed = setOf("application/pdf", "image/jpeg", "image/jpg", "image/png")
+                    if (mime !in allowed) error("Можно прикрепить PDF, JPG или PNG")
+                    var displayName = "ticket"
+                    var declaredSize = 0L
+                    resolver.query(
+                        uri,
+                        arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                            if (nameIndex >= 0) displayName = cursor.getString(nameIndex) ?: displayName
+                            if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
+                        }
+                    }
+                    val limit = 10L * 1024 * 1024
+                    if (declaredSize > limit) error("Файл больше 10 МБ")
+                    val id = java.util.UUID.randomUUID().toString()
+                    val dir = File(getApplication<android.app.Application>().filesDir, "attachments").apply { mkdirs() }
+                    val file = File(dir, id)
+                    resolver.openInputStream(uri)?.use { input ->
+                        file.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Не удалось прочитать файл")
+                    if (file.length() > limit) {
+                        file.delete()
+                        error("Файл больше 10 МБ")
+                    }
+                    val attachment = EventAttachmentEntity(
+                        id = id,
+                        eventId = eventId,
+                        filename = displayName.take(255),
+                        contentType = mime,
+                        size = file.length(),
+                        localPath = file.absolutePath,
+                        pendingUpload = true,
+                    )
+                    repo.saveAttachment(attachment)
+                    runCatching { sync.uploadPendingAttachments() }
+                }
+            }
+            result.exceptionOrNull()?.let {
+                _userMessage.tryEmit(it.message ?: "Не удалось прикрепить файл")
             }
             scheduleSync()
         }
     }
 
+    fun downloadAttachment(id: String, onReady: (java.io.File) -> Unit) {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val attachment = repo.attachment(id) ?: error("Вложение не найдено")
+                    val existing = attachment.localPath?.let { File(it) }
+                    if (existing != null && existing.exists()) return@runCatching existing
+                    val bytes = sync.downloadAttachment(id)
+                    val dir = File(getApplication<android.app.Application>().filesDir, "attachments").apply { mkdirs() }
+                    val target = File(dir, id)
+                    target.writeBytes(bytes)
+                    repo.setAttachmentPath(id, target.absolutePath)
+                    target
+                }.onFailure {
+                    _userMessage.tryEmit(it.message ?: "Не удалось скачать файл")
+                }.getOrNull()
+            }
+            file?.let(onReady)
+        }
+    }
+
+    val folders: StateFlow<List<FolderEntity>> = repo.folders
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val trashFolders: StateFlow<List<FolderEntity>> = repo.trashFolders
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val trashDocuments: StateFlow<List<DocumentWithTags>> = repo.trashDocuments
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allDocuments: StateFlow<List<DocumentWithTags>> = repo.allDocuments
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val tags: StateFlow<List<TagEntity>> = repo.tags
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun documents(folderId: String?): Flow<List<DocumentWithTags>> = repo.documents(folderId)
+
+    fun createFolder(parentId: String?, name: String) {
+        scope.launch {
+            runCatching { repo.createFolder(parentId, name) }
+                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось создать папку") }
+            scheduleSync()
+        }
+    }
+
+    fun renameFolder(id: String, name: String) {
+        scope.launch {
+            repo.renameFolder(id, name)
+            scheduleSync()
+        }
+    }
+
+    fun moveFolder(id: String, parentId: String?) {
+        scope.launch {
+            runCatching { repo.moveFolder(id, parentId) }
+                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось переместить папку") }
+            scheduleSync()
+        }
+    }
+
+    fun deleteFolder(id: String) {
+        scope.launch {
+            repo.deleteFolder(id)
+            scheduleSync()
+        }
+    }
+
+    fun folderContentsCount(id: String, onCount: (Int, Int) -> Unit) {
+        scope.launch {
+            val (folders, files) = repo.folderContentsCount(id)
+            onCount(folders, files)
+        }
+    }
+
+    fun deleteDocument(id: String) {
+        scope.launch {
+            repo.deleteDocument(id)
+            scheduleSync()
+        }
+    }
+
+    fun renameDocument(id: String, name: String) {
+        scope.launch {
+            repo.renameDocument(id, name)
+            scheduleSync()
+        }
+    }
+
+    fun moveDocument(id: String, folderId: String?) {
+        scope.launch {
+            repo.moveDocument(id, folderId)
+            scheduleSync()
+        }
+    }
+
+    fun setDocumentTags(id: String, tags: List<String>) {
+        scope.launch {
+            repo.setDocumentTags(id, tags)
+            scheduleSync()
+        }
+    }
+
+    fun removeDocumentDownload(id: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                repo.documentItem(id)?.localPath?.let { path ->
+                    runCatching { File(path).delete() }
+                }
+                repo.setDocumentPath(id, null)
+            }
+        }
+    }
+
+    fun uploadDocument(uri: Uri, folderId: String?, onDone: () -> Unit = {}) {
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = getApplication<android.app.Application>().contentResolver
+                    val displayName = resolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "Документ"
+                    var mime = resolver.getType(uri)
+                    if (mime == null || mime == "application/octet-stream") {
+                        mime = mimeForName(displayName)
+                    }
+                    if (mime == null) error("Только PDF, JPG, PNG, DOCX или XLSX")
+                    val dir = File(
+                        getApplication<android.app.Application>().filesDir,
+                        "documents_upload",
+                    ).apply { mkdirs() }
+                    // Сервер сверяет расширение с MIME — расширение должно дожить до отправки.
+                    val extension = displayName.substringAfterLast('.', "")
+                        .ifBlank { extensionForMime(mime) }
+                    val target = File(
+                        dir,
+                        java.util.UUID.randomUUID().toString() +
+                            if (extension.isBlank()) "" else ".${extension.lowercase()}",
+                    )
+                    resolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("Не удалось прочитать файл")
+                    if (target.length() > 10L * 1024 * 1024) {
+                        target.delete()
+                        error("Файл больше 10 МБ")
+                    }
+                    val name = displayName.substringBeforeLast('.', displayName).ifBlank {
+                        "Документ"
+                    }
+                    repo.addLocalDocument(
+                        folderId = folderId,
+                        name = name,
+                        mime = mime,
+                        size = target.length(),
+                        localPath = target.absolutePath,
+                    )
+                    null
+                }.getOrElse { it.message ?: "Не удалось добавить файл" }
+            }
+            if (error != null) _userMessage.tryEmit(error) else {
+                scheduleSync()
+                onDone()
+            }
+        }
+    }
+
+    fun downloadDocument(id: String, onReady: (File) -> Unit) {
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val document = repo.documentItem(id) ?: error("Документ не найден")
+                    document.localPath?.let { File(it) }?.takeIf { it.exists() }?.let {
+                        return@runCatching it
+                    }
+                    val bytes = sync.downloadDocument(id)
+                    val dir = File(
+                        getApplication<android.app.Application>().filesDir,
+                        "documents",
+                    ).apply { mkdirs() }
+                    val target = File(dir, id)
+                    target.writeBytes(bytes)
+                    repo.setDocumentPath(id, target.absolutePath)
+                    target
+                }.onFailure {
+                    _userMessage.tryEmit(it.message ?: "Не удалось скачать файл")
+                }.getOrNull()
+            }
+            file?.let(onReady)
+        }
+    }
+
+    fun restoreDocument(id: String) {
+        scope.launch {
+            runCatching { sync.restoreDocument(id) }
+                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось восстановить") }
+        }
+    }
+
+    fun restoreFolder(id: String) {
+        scope.launch {
+            runCatching { sync.restoreFolder(id) }
+                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось восстановить") }
+        }
+    }
+
+    fun emptyTrash() {
+        scope.launch {
+            runCatching { sync.emptyTrash() }
+                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось очистить корзину") }
+        }
+    }
+
+    private fun extensionForMime(mime: String): String = when (mime) {
+        "application/pdf" -> "pdf"
+        "image/jpeg" -> "jpg"
+        "image/png" -> "png"
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+        else -> ""
+    }
+
+    private fun mimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+        "pdf" -> "application/pdf"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        else -> null
+    }
+
+    /** Отмена создания события: убираем локальные вложения черновика. */
+    fun discardDraftAttachments(eventId: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                repo.attachmentsForEvent(eventId).forEach { attachment ->
+                    attachment.localPath?.let { runCatching { File(it).delete() } }
+                    repo.hardDeleteAttachment(attachment.id)
+                }
+            }
+        }
+    }
+
+    fun deleteAttachment(id: String) {
+        scope.launch {
+            runCatching { sync.deleteAttachment(id) }
+                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось удалить файл") }
+            scheduleSync()
+        }
+    }
+
+    fun saveEvent(
+        event: EventEntity,
+        participantIds: List<String>,
+        ticketHolderIds: List<String>,
+    ) {
+        scope.launch {
+            if (event.repeatWeekdays != 0 || event.repeatMonthlyDay > 0) {
+                repo.saveEventSeries(event, participantIds, ticketHolderIds)
+            } else {
+                repo.saveEvent(event, participantIds, ticketHolderIds)
+            }
+            refreshRemindersNow()
+            scheduleSync()
+        }
+    }
+
     fun deleteEvent(id: String) {
-        scope.launch { repo.deleteEvent(id) }
+        scope.launch {
+            repo.deleteEvent(id)
+            refreshRemindersNow()
+        }
     }
 
     fun setEventStatus(id: String, status: String) {
-        scope.launch { repo.setEventStatus(id, status) }
+        scope.launch {
+            repo.setEventStatus(id, status)
+            refreshRemindersNow()
+            scheduleSync()
+        }
+    }
+
+    private suspend fun refreshRemindersNow() {
+        ru.ite.family.reminders.ReminderScheduler.refresh(
+            getApplication(),
+            repo.upcomingForReminders(),
+        )
     }
 
     fun saveTask(task: TaskEntity, assigneeIds: List<String>) {

@@ -12,7 +12,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MemberEntity::class,
         CategoryEntity::class,
         EventEntity::class,
+        EventAttachmentEntity::class,
         EventParticipantEntity::class,
+        EventTicketHolderEntity::class,
+        FolderEntity::class,
+        DocumentEntity::class,
+        TagEntity::class,
+        DocumentTagEntity::class,
         TaskEntity::class,
         TaskAssigneeEntity::class,
         ShoppingCardEntity::class,
@@ -20,13 +26,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncStateEntity::class,
         SyncConflictEntity::class,
     ],
-    version = 6,
+    version = 10,
     exportSchema = false,
 )
 abstract class FamilyDatabase : RoomDatabase() {
     abstract fun memberDao(): MemberDao
     abstract fun categoryDao(): CategoryDao
     abstract fun eventDao(): EventDao
+    abstract fun eventAttachmentDao(): EventAttachmentDao
+    abstract fun documentDao(): DocumentDao
     abstract fun taskDao(): TaskDao
     abstract fun shoppingDao(): ShoppingDao
     abstract fun syncDao(): SyncDao
@@ -106,6 +114,78 @@ abstract class FamilyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `events` ADD COLUMN `reminderEnabled` INTEGER NOT NULL DEFAULT 1",
+                )
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `event_attachments` (" +
+                        "`id` TEXT NOT NULL, `eventId` TEXT NOT NULL, `filename` TEXT NOT NULL, " +
+                        "`contentType` TEXT NOT NULL, `size` INTEGER NOT NULL, `localPath` TEXT, " +
+                        "`pendingUpload` INTEGER NOT NULL DEFAULT 0, `revision` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, `deletedAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_event_attachments_eventId` " +
+                        "ON `event_attachments` (`eventId`)",
+                )
+            }
+        }
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `event_ticket_holders` " +
+                        "(`eventId` TEXT NOT NULL, `memberId` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`eventId`, `memberId`))",
+                )
+            }
+        }
+
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `folders` (`id` TEXT NOT NULL, " +
+                        "`parentId` TEXT, `name` TEXT NOT NULL, `depth` INTEGER NOT NULL, " +
+                        "`revision` INTEGER NOT NULL DEFAULT 0, " +
+                        "`pendingSync` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "`deletedAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_folders_parentId` ON `folders` (`parentId`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `documents` (`id` TEXT NOT NULL, " +
+                        "`folderId` TEXT, `name` TEXT NOT NULL, `mime` TEXT NOT NULL, " +
+                        "`size` INTEGER NOT NULL, `sha256` TEXT NOT NULL DEFAULT '', " +
+                        "`localPath` TEXT, `pendingUpload` INTEGER NOT NULL DEFAULT 0, " +
+                        "`revision` INTEGER NOT NULL DEFAULT 0, " +
+                        "`pendingSync` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "`deletedAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_documents_folderId` ON `documents` (`folderId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_documents_name` ON `documents` (`name`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tags` (`id` TEXT NOT NULL, " +
+                        "`name` TEXT NOT NULL, `revision` INTEGER NOT NULL DEFAULT 0, " +
+                        "`pendingSync` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "`deletedAt` INTEGER, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `document_tags` (" +
+                        "`documentId` TEXT NOT NULL, `tagId` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`documentId`, `tagId`))",
+                )
+            }
+        }
+
         fun get(context: Context): FamilyDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -113,7 +193,7 @@ abstract class FamilyDatabase : RoomDatabase() {
                     FamilyDatabase::class.java,
                     "family.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .build()
                     .also { instance = it }
             }

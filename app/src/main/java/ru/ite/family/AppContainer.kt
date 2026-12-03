@@ -41,7 +41,15 @@ class AppContainer(context: Context) {
         _themeMode.value = mode
     }
 
+    /** Выбранный вид «Активностей» (Сегодня/Неделя/Месяц) переживает перезапуск. */
+    fun activitiesView(): String? = prefs.getString(KEY_ACTIVITIES_VIEW, null)
+
+    fun setActivitiesView(name: String) {
+        prefs.edit().putString(KEY_ACTIVITIES_VIEW, name).apply()
+    }
+
     private companion object {
         const val KEY_THEME = "theme_mode"
+        const val KEY_ACTIVITIES_VIEW = "activities_view"
     }
 }
