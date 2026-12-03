@@ -1,5 +1,9 @@
 package ru.ite.family.ui.setup
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,17 +19,20 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,9 +40,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import ru.ite.family.data.local.MemberEntity
+import ru.ite.family.data.sync.JoinQrParser
 import ru.ite.family.data.sync.MemberDto
 import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.ui.components.FamilyTextField
@@ -60,6 +70,27 @@ fun SetupScreen(
     var serverUrl by remember { mutableStateOf("") }
     var inviteCode by remember { mutableStateOf("") }
     var selectedMemberId by remember { mutableStateOf<String?>(null) }
+    var scannedMemberId by remember { mutableStateOf<String?>(null) }
+    var showScanner by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            showScanner = true
+        } else {
+            scanMessage = "Без доступа к камере введите адрес и код вручную"
+        }
+    }
+
+    LaunchedEffect(joinPeek, scannedMemberId) {
+        val target = scannedMemberId ?: return@LaunchedEffect
+        val peek = joinPeek ?: return@LaunchedEffect
+        if (peek.members.any { it.id == target && it.kind == "adult" }) {
+            selectedMemberId = target
+        }
+    }
 
     Scaffold { padding ->
         LazyColumn(
@@ -170,11 +201,51 @@ fun SetupScreen(
                     Spacer(Modifier.height(24.dp))
                 }
             } else {
+                if (joinPeek == null) {
+                    item {
+                        Text(
+                            "Быстрее всего — отсканировать QR со страницы сервера.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                scanMessage = null
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) showScanner = true
+                                else permissionLauncher.launch(Manifest.permission.CAMERA)
+                            },
+                            enabled = !peeking && !joining,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Сканировать QR")
+                        }
+                        if (scanMessage != null) {
+                            Text(
+                                scanMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Text(
+                            "Или введите адрес и код вручную",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
                 item {
                     FamilyTextField(
                         value = serverUrl,
                         onValueChange = {
                             serverUrl = it
+                            scannedMemberId = null
                             if (joinPeek != null) onResetPeek()
                         },
                         label = { Text("Адрес сервера") },
@@ -188,6 +259,7 @@ fun SetupScreen(
                         value = inviteCode,
                         onValueChange = {
                             inviteCode = it
+                            scannedMemberId = null
                             if (joinPeek != null) onResetPeek()
                         },
                         label = { Text("Код приглашения") },
@@ -352,6 +424,26 @@ fun SetupScreen(
                 }
             }
         }
+    }
+
+    if (showScanner) {
+        QrScannerDialog(
+            onDismiss = { showScanner = false },
+            onQr = { raw ->
+                val parsed = JoinQrParser.parse(raw)
+                if (parsed == null) {
+                    false
+                } else {
+                    showScanner = false
+                    scanMessage = null
+                    serverUrl = parsed.serverUrl
+                    inviteCode = parsed.inviteCode
+                    scannedMemberId = parsed.memberId
+                    onPeek(parsed.serverUrl, parsed.inviteCode)
+                    true
+                }
+            },
+        )
     }
 }
 
