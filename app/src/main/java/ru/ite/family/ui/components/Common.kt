@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -186,23 +187,27 @@ fun EventRow(
             }
             if (event.address.isNotBlank()) {
                 val context = LocalContext.current
+                // Адрес — отдельная кнопка-строка: минимум 44 dp высоты и крупнее шрифт,
+                // иначе по мелкому тексту в третьей строке не попасть пальцем.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable { openAddressInMaps(context, event.address) }
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 6.dp, horizontal = 2.dp),
                 ) {
                     Icon(
                         Icons.Default.Place,
                         contentDescription = "Открыть в навигаторе",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = event.address,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
