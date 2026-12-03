@@ -24,6 +24,7 @@ import ru.ite.family.data.local.SyncStateEntity
 import ru.ite.family.data.local.TaskEntity
 import ru.ite.family.data.local.TaskWithAssignees
 import ru.ite.family.data.sync.JoinMember
+import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.data.sync.SyncScheduler
 import ru.ite.family.util.endExclusiveMillis
 import ru.ite.family.util.startMillis
@@ -65,6 +66,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _syncState = MutableStateFlow<SyncStateEntity?>(null)
     val syncState: StateFlow<SyncStateEntity?> = _syncState
+
+    private val _joinPeek = MutableStateFlow<PeekResponse?>(null)
+    val joinPeek: StateFlow<PeekResponse?> = _joinPeek
+
+    private val _peeking = MutableStateFlow(false)
+    val peeking: StateFlow<Boolean> = _peeking
 
     val currentMemberId = MutableStateFlow(container.currentMemberId())
 
@@ -110,6 +117,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun createFamily(adultNames: List<String>, childNames: List<String>) {
         scope.launch {
             val ids = repo.addMembers(adultNames, childNames)
+            repo.ensureCategories()
             ids.firstOrNull()?.let { selectMember(it) }
         }
     }
@@ -165,14 +173,33 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Первый запуск на новом телефоне: подключиться к семье по коду. */
-    fun joinFamily(name: String, serverUrl: String, inviteCode: String) {
-        val memberId = java.util.UUID.randomUUID().toString()
-        val join = JoinMember(id = memberId, name = name.trim(), kind = "adult")
+    fun joinFamily(
+        name: String,
+        serverUrl: String,
+        inviteCode: String,
+        existingMemberId: String? = null,
+    ) {
         scope.launch {
             _syncing.value = true
             try {
-                val response = sync.connect(serverUrl, inviteCode, join, initialUpload = false)
+                val response = if (existingMemberId != null) {
+                    sync.connect(
+                        serverUrl,
+                        inviteCode,
+                        existingMemberId = existingMemberId,
+                        initialUpload = false,
+                    )
+                } else {
+                    val memberId = java.util.UUID.randomUUID().toString()
+                    sync.connect(
+                        serverUrl,
+                        inviteCode,
+                        member = JoinMember(id = memberId, name = name.trim(), kind = "adult"),
+                        initialUpload = false,
+                    )
+                }
                 selectMember(response.memberId)
+                _joinPeek.value = null
                 _syncMessage.value = "Подключено к семье"
             } catch (error: Exception) {
                 _syncMessage.value = error.message ?: "Не удалось подключиться"
@@ -181,6 +208,27 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 _syncState.value = sync.state()
             }
         }
+    }
+
+    /** Шаг перед подключением: показать семью и участников по коду приглашения. */
+    fun peekFamily(serverUrl: String, inviteCode: String) {
+        scope.launch {
+            _peeking.value = true
+            _syncMessage.value = null
+            try {
+                _joinPeek.value = sync.peek(serverUrl, inviteCode)
+            } catch (error: Exception) {
+                _joinPeek.value = null
+                _syncMessage.value = error.message ?: "Не удалось найти семью"
+            } finally {
+                _peeking.value = false
+            }
+        }
+    }
+
+    fun resetJoinPeek() {
+        _joinPeek.value = null
+        _syncMessage.value = null
     }
 
     fun syncNow() {

@@ -68,12 +68,20 @@ class MainActivity : ComponentActivity() {
                     members == null -> LoadingScreen()
                     members.isNullOrEmpty() -> {
                         val joining by vm.syncing.collectAsState()
+                        val peeking by vm.peeking.collectAsState()
                         val joinError by vm.syncMessage.collectAsState()
+                        val joinPeek by vm.joinPeek.collectAsState()
                         SetupScreen(
                             onSave = { adults, children -> vm.createFamily(adults, children) },
-                            onJoin = { name, url, code -> vm.joinFamily(name, url, code) },
+                            onJoin = { name, url, code, memberId ->
+                                vm.joinFamily(name, url, code, memberId)
+                            },
+                            onPeek = { url, code -> vm.peekFamily(url, code) },
+                            onResetPeek = { vm.resetJoinPeek() },
                             joining = joining,
+                            peeking = peeking,
                             joinError = joinError,
+                            joinPeek = joinPeek,
                         )
                     }
                     else -> FamilyRoot(vm)

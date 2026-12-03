@@ -134,6 +134,17 @@ data class JoinRequest(
 )
 
 @Serializable
+data class PeekRequest(
+    @SerialName("invite_code") val inviteCode: String,
+)
+
+@Serializable
+data class PeekResponse(
+    val family: FamilyDto,
+    val members: List<MemberDto> = emptyList(),
+)
+
+@Serializable
 data class JoinResponse(
     val token: String,
     @SerialName("device_id") val deviceId: String,

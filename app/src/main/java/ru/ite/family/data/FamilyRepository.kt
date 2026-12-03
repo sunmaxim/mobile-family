@@ -41,7 +41,9 @@ class FamilyRepository(private val db: FamilyDatabase) {
     suspend fun memberCount(): Int = memberDao.count()
 
     suspend fun ensureCategories() {
-        if (categoryDao.count() > 0) return
+        // На чистом телефоне до входа в семью категории не создаём: иначе при подключении
+        // к серверу локальный набор уедет туда вторым комплектом.
+        if (categoryDao.count() > 0 || memberDao.count() == 0) return
         val now = System.currentTimeMillis()
         val defaults = listOf(
             Triple("Бассейн", "🏊", 0xFF3F8FE0L),

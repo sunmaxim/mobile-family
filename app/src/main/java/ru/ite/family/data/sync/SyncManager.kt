@@ -50,12 +50,13 @@ class SyncManager(
 
     /**
      * Подключение к семье: join → принять серверный журнал → выгрузить локальные данные.
-     * Для нового телефона передаётся новый участник, для существующего — текущий.
+     * Для нового телефона передаётся новый участник, для существующего — его id.
      */
     suspend fun connect(
         serverUrlRaw: String,
         inviteCode: String,
-        member: JoinMember,
+        member: JoinMember? = null,
+        existingMemberId: String? = null,
         initialUpload: Boolean,
     ): JoinResponse = mutex.withLock {
         val serverUrl = normalizeServerUrl(serverUrlRaw)
@@ -66,6 +67,7 @@ class SyncManager(
                 inviteCode = inviteCode.trim(),
                 deviceName = android.os.Build.MODEL ?: "Android",
                 member = member,
+                existingMemberId = existingMemberId,
             ),
         )
         tokenStore.save(response.token)
@@ -77,12 +79,33 @@ class SyncManager(
                 cursor = 0,
             ),
         )
+        // Свежий телефон получает участников из ответа, даже если журнал пуст.
+        response.members.forEach { dto ->
+            if (dao.member(dto.id) == null) {
+                dao.insertMember(
+                    MemberEntity(
+                        id = dto.id,
+                        name = dto.name,
+                        kind = dto.kind,
+                        color = parseColor(dto.color),
+                        avatar = dto.avatar,
+                    ),
+                )
+            }
+        }
         pullAll()
         if (initialUpload) {
             markAllPending()
             syncNowLocked()
         }
         response
+    }
+
+    /** Семья и участники по коду — шаг выбора «это я» перед подключением. */
+    suspend fun peek(serverUrlRaw: String, inviteCode: String): PeekResponse {
+        val serverUrl = normalizeServerUrl(serverUrlRaw)
+        require(serverUrl.isNotEmpty()) { "Укажите адрес сервера" }
+        return api.peek(serverUrl, inviteCode.trim())
     }
 
     suspend fun syncNow(): SyncResult = mutex.withLock { syncNowLocked() }
