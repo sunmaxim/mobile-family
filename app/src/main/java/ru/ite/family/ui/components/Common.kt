@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -32,11 +33,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ru.ite.family.util.openAddressInMaps
 import android.graphics.BitmapFactory
 import android.util.Base64
 import java.time.LocalDate
@@ -172,7 +175,7 @@ fun EventRow(
             )
             val details = listOfNotNull(
                 category?.name,
-                event.placeName.ifBlank { event.address }.takeIf { it.isNotBlank() },
+                event.placeName.takeIf { it.isNotBlank() },
             ).joinToString(" · ")
             if (details.isNotBlank()) {
                 Text(
@@ -180,6 +183,29 @@ fun EventRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (event.address.isNotBlank()) {
+                val context = LocalContext.current
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { openAddressInMaps(context, event.address) }
+                        .padding(vertical = 2.dp),
+                ) {
+                    Icon(
+                        Icons.Default.Place,
+                        contentDescription = "Открыть в навигаторе",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = event.address,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             if (ticketHolders.isNotEmpty()) {
                 Text(

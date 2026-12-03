@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -106,6 +107,7 @@ import ru.ite.family.util.dayMonthYear
 import ru.ite.family.util.fullRelativeLabel
 import ru.ite.family.util.monthGrid
 import ru.ite.family.util.monthYearFormatter
+import ru.ite.family.util.openAddressInMaps
 import ru.ite.family.util.relativeDayLabel
 import ru.ite.family.util.startOfDayMillis
 import ru.ite.family.util.toLocalDate
@@ -929,6 +931,16 @@ internal fun EventEditorDialog(
                         singleLine = true,
                         enabled = !locked,
                     )
+                    if (address.isNotBlank()) {
+                        TextButton(
+                            onClick = { openAddressInMaps(context, address) },
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Открыть в навигаторе")
+                        }
+                    }
                 }
                 item {
                     FamilyTextField(
