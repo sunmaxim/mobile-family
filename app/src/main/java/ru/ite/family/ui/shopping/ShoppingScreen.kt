@@ -261,16 +261,22 @@ private fun CreateCardDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
 }
 
 @Composable
-fun RenameCardDialog(initial: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+fun RenameCardDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+    heading: String = "Переименовать список",
+    label: String = "Название",
+) {
     var title by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Переименовать список") },
+        title = { Text(heading) },
         text = {
             FamilyTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Название") },
+                label = { Text(label) },
                 singleLine = true,
             )
         },

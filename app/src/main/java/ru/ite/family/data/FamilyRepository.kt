@@ -533,7 +533,17 @@ class FamilyRepository(private val db: FamilyDatabase) {
         shoppingDao.setItemChecked(id, checked, if (checked) now else null, now)
     }
 
+    suspend fun renameItem(id: String, title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        shoppingDao.renameItem(id, clean, System.currentTimeMillis())
+    }
+
     suspend fun deleteItem(id: String) {
         shoppingDao.softDeleteItem(id, System.currentTimeMillis())
+    }
+
+    suspend fun restoreItem(id: String) {
+        shoppingDao.restoreItem(id, System.currentTimeMillis())
     }
 }

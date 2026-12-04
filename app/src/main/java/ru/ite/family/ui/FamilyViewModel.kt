@@ -900,9 +900,23 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun renameItem(id: String, title: String) {
+        scope.launch {
+            repo.renameItem(id, title)
+            scheduleSync()
+        }
+    }
+
     fun deleteItem(id: String) {
         scope.launch {
             repo.deleteItem(id)
+            scheduleSync()
+        }
+    }
+
+    fun restoreItem(id: String) {
+        scope.launch {
+            repo.restoreItem(id)
             scheduleSync()
         }
     }

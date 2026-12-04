@@ -1,5 +1,13 @@
 package ru.ite.family.ui.sync
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,9 +58,11 @@ import androidx.compose.ui.window.DialogProperties
 import ru.ite.family.data.local.SyncConflictEntity
 import ru.ite.family.data.sync.ConflictDiff
 import androidx.compose.material3.RadioButton
+import ru.ite.family.data.sync.JoinQrParser
 import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
+import ru.ite.family.ui.setup.QrScannerDialog
 
 private const val DEFAULT_SERVER = ""
 
@@ -144,11 +154,17 @@ fun SyncSection(vm: FamilyViewModel) {
                 Text("Разобрать · $conflicts")
             }
         }
+        TextButton(onClick = { showConnect = true }) {
+            Text("Сменить сервер")
+        }
     }
 
     if (showConnect) {
+        val switching = !state?.serverUrl.isNullOrBlank()
         ServerConnectDialog(
-            initialUrl = state?.serverUrl?.takeIf { it.isNotBlank() } ?: DEFAULT_SERVER,
+            // При смене сервера адрес не подставляем: смысл действия — новый адрес.
+            initialUrl = if (switching) "" else DEFAULT_SERVER,
+            switching = switching,
             peek = vm.joinPeek.collectAsState().value,
             peeking = vm.peeking.collectAsState().value,
             peekError = message?.takeIf {
@@ -187,6 +203,7 @@ private fun syncTimeLabel(millis: Long): String {
 @Composable
 fun ServerConnectDialog(
     initialUrl: String,
+    switching: Boolean = false,
     peek: PeekResponse?,
     peeking: Boolean,
     peekError: String?,
@@ -203,15 +220,71 @@ fun ServerConnectDialog(
     var selectedMemberId by remember { mutableStateOf<String?>(null) }
     var asNewMember by remember { mutableStateOf(false) }
     val adults = peek?.members.orEmpty().filter { it.kind == "adult" }
+    val context = LocalContext.current
+    var showScanner by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+    var scannedMemberId by remember { mutableStateOf<String?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            showScanner = true
+        } else {
+            scanMessage = "Без доступа к камере введите адрес и код вручную"
+        }
+    }
+    // Персональный QR несёт member: после peek выбираем этого взрослого.
+    LaunchedEffect(peek, scannedMemberId) {
+        val target = scannedMemberId ?: return@LaunchedEffect
+        val found = peek ?: return@LaunchedEffect
+        if (found.members.any { it.id == target && it.kind == "adult" }) {
+            selectedMemberId = target
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(if (peek == null) "Подключить сервер" else "Кто вы в этой семье?")
+            Text(
+                when {
+                    peek != null -> "Кто вы в этой семье?"
+                    switching -> "Сменить сервер"
+                    else -> "Подключить сервер"
+                }
+            )
         },
         text = {
             if (peek == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            scanMessage = null
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) showScanner = true
+                            else permissionLauncher.launch(Manifest.permission.CAMERA)
+                        },
+                        enabled = !peeking,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Сканировать QR")
+                    }
+                    if (scanMessage != null) {
+                        Text(
+                            scanMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Text(
+                        "Или введите адрес и код вручную",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     FamilyTextField(
                         value = url,
                         onValueChange = { url = it },
@@ -228,7 +301,12 @@ fun ServerConnectDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "Код показывает сервер. Локальные задачи и покупки уедут на сервер.",
+                        if (switching) {
+                            "Локальные записи уедут на новый сервер. Файлы документов " +
+                                "так не переносятся — их копируют на сервере."
+                        } else {
+                            "Код показывает сервер. Локальные задачи и покупки уедут на сервер."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -325,6 +403,26 @@ fun ServerConnectDialog(
             }
         },
     )
+
+    if (showScanner) {
+        QrScannerDialog(
+            onDismiss = { showScanner = false },
+            onQr = { raw ->
+                val parsed = JoinQrParser.parse(raw)
+                if (parsed == null) {
+                    false
+                } else {
+                    showScanner = false
+                    scanMessage = null
+                    url = parsed.serverUrl
+                    code = parsed.inviteCode
+                    scannedMemberId = parsed.memberId
+                    onPeek(parsed.serverUrl, parsed.inviteCode)
+                    true
+                }
+            },
+        )
+    }
 }
 
 @Composable

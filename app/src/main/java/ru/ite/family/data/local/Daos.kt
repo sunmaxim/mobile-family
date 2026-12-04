@@ -244,11 +244,17 @@ interface ShoppingDao {
     @Query("UPDATE shopping_items SET checked = :checked, checkedAt = :checkedAt, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun setItemChecked(id: String, checked: Boolean, checkedAt: Long?, now: Long)
 
+    @Query("UPDATE shopping_items SET title = :title, updatedAt = :now, pendingSync = 1 WHERE id = :id")
+    suspend fun renameItem(id: String, title: String, now: Long)
+
     @Query("UPDATE shopping_items SET title = :title, checked = 0, checkedAt = NULL, updatedAt = :now, position = :position, pendingSync = 1 WHERE id = :id")
     suspend fun reviveItem(id: String, title: String, position: Int, now: Long)
 
     @Query("UPDATE shopping_items SET deletedAt = :now, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun softDeleteItem(id: String, now: Long)
+
+    @Query("UPDATE shopping_items SET deletedAt = NULL, updatedAt = :now, pendingSync = 1 WHERE id = :id")
+    suspend fun restoreItem(id: String, now: Long)
 
     @Query("UPDATE shopping_cards SET deletedAt = :now, updatedAt = :now, pendingSync = 1 WHERE id = :id")
     suspend fun softDeleteCard(id: String, now: Long)
