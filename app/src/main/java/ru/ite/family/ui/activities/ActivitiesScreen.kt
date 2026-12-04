@@ -53,9 +53,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,14 +99,18 @@ import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.MemberEntity
+import kotlinx.coroutines.launch
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.components.FamilyTimePickerDialog
 import ru.ite.family.ui.components.FamilyTextField
+import ru.ite.family.ui.components.ScheduleField
 import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.components.CategoryIcon
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.openFile
 import ru.ite.family.ui.components.SwipeEventRow
+import ru.ite.family.ui.components.ZoomableImageDialog
 import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.SectionHeader
@@ -189,6 +196,26 @@ fun ActivitiesScreen(
 
     var editorOpen by remember { mutableStateOf(false) }
     var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Свайп случайный: показываем «Отменить» и возвращаем прежний статус.
+    val changeStatus: (EventWithParticipants, String) -> Unit = { item, status ->
+        val previous = item.event.status
+        if (previous != status) {
+            vm.setEventStatus(item.event.id, status)
+            scope.launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = if (status == "done") "Отмечено «Состоялось»" else "Отменено",
+                    actionLabel = "Отменить",
+                    duration = SnackbarDuration.Long,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    vm.setEventStatus(item.event.id, previous)
+                }
+            }
+        }
+    }
     var view by remember {
         mutableStateOf(
             vm.activitiesView()
@@ -210,6 +237,7 @@ fun ActivitiesScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (!searchOpen) {
                 FloatingActionButton(onClick = {
@@ -282,7 +310,7 @@ fun ActivitiesScreen(
                             category = categoryById[item.event.categoryId],
                             attachments = attachmentsByEvent[item.event.id].orEmpty(),
                             showDate = true,
-                            onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                            onStatus = { status -> changeStatus(item, status) },
                             onOpenAttachment = { attachment ->
                                 vm.downloadAttachment(attachment.id) { file ->
                                     openFile(context, file, attachment.contentType)
@@ -361,7 +389,7 @@ fun ActivitiesScreen(
                                         item = item,
                                         category = categoryById[item.event.categoryId],
                                         attachments = attachmentsByEvent[item.event.id].orEmpty(),
-                                        onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                                        onStatus = { status -> changeStatus(item, status) },
                                         onOpenAttachment = { attachment ->
                                             vm.downloadAttachment(attachment.id) { file ->
                                                 openFile(context, file, attachment.contentType)
@@ -397,7 +425,7 @@ fun ActivitiesScreen(
                                     item = item,
                                     category = categoryById[item.event.categoryId],
                                 attachments = attachmentsByEvent[item.event.id].orEmpty(),
-                                onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                                onStatus = { status -> changeStatus(item, status) },
                                 onOpenAttachment = { attachment ->
                                     vm.downloadAttachment(attachment.id) { file ->
                                         openFile(context, file, attachment.contentType)
@@ -429,7 +457,7 @@ fun ActivitiesScreen(
                                 item = item,
                                 category = categoryById[item.event.categoryId],
                                 attachments = attachmentsByEvent[item.event.id].orEmpty(),
-                                onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                                onStatus = { status -> changeStatus(item, status) },
                                 onOpenAttachment = { attachment ->
                                     vm.downloadAttachment(attachment.id) { file ->
                                         openFile(context, file, attachment.contentType)
@@ -461,8 +489,8 @@ fun ActivitiesScreen(
             members = members.orEmpty(),
             seriesHint = seriesHint,
             onDismiss = { editorOpen = false },
-            onSave = { event, participantIds, ticketHolderIds ->
-                vm.saveEvent(event, participantIds, ticketHolderIds)
+            onSave = { event, participantIds ->
+                vm.saveEvent(event, participantIds)
                 editorOpen = false
             },
             onDelete = { id ->
@@ -599,7 +627,7 @@ internal fun EventEditorDialog(
     members: List<MemberEntity>,
     seriesHint: Set<Int>?,
     onDismiss: () -> Unit,
-    onSave: (EventEntity, List<String>, List<String>) -> Unit,
+    onSave: (EventEntity, List<String>) -> Unit,
     onDelete: (String) -> Unit,
     onSetStatus: (String, String) -> Unit,
 ) {
@@ -667,15 +695,19 @@ internal fun EventEditorDialog(
     val participantIds = remember(initial) {
         mutableStateOf(initial?.participants?.map { it.id }?.toSet() ?: emptySet())
     }
-    // R16: билеты могут держать несколько взрослых.
-    val adults = remember(members) { members.filter { it.kind == "adult" } }
-    val ticketHolderIds = remember(initial) {
-        mutableStateOf(initial?.ticketHolders?.map { it.id }?.toSet() ?: emptySet())
-    }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showSeriesChoice by remember { mutableStateOf(false) }
+    // Новое событие: курсор сразу в «Название», клавиатура открыта.
+    val titleFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (event == null && !locked) {
+            titleFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
 
     fun buildEvent(detachFromSeries: Boolean): EventEntity {
         val start = if (allDay) {
@@ -773,7 +805,7 @@ internal fun EventEditorDialog(
                         onValueChange = { title = it },
                         label = { Text("Название") },
                         enabled = !locked,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(titleFocus),
                         singleLine = true,
                     )
                 }
@@ -1076,34 +1108,6 @@ internal fun EventEditorDialog(
                     )
                 }
                 item {
-                    // Держателей билетов можно отметить у любого события: билеты бывают
-                    // не только в категории «Билеты» (например, «Театр»).
-                    Text("Билеты у", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        adults.forEach { member ->
-                            FilterChip(
-                                colors = familyFilterChipColors(),
-                                selected = member.id in ticketHolderIds.value,
-                                enabled = !locked,
-                                onClick = {
-                                    ticketHolderIds.value = if (member.id in ticketHolderIds.value) {
-                                        ticketHolderIds.value - member.id
-                                    } else {
-                                        ticketHolderIds.value + member.id
-                                    }
-                                },
-                                label = { Text(member.name) },
-                                leadingIcon = { MemberAvatar(member, size = 20.dp) },
-                            )
-                        }
-                    }
-                }
-                item {
                     Text("Вложения", style = MaterialTheme.typography.labelLarge)
                     if (attachments.isEmpty()) {
                         Text(
@@ -1220,7 +1224,6 @@ internal fun EventEditorDialog(
                                             detachFromSeries = event != null && repeatType == "none",
                                         ),
                                         participantIds.value.toList(),
-                                        ticketHolderIds.value.toList(),
                                     )
                                 }
                             },
@@ -1303,7 +1306,6 @@ internal fun EventEditorDialog(
                         onSave(
                             buildEvent(detachFromSeries = true),
                             participantIds.value.toList(),
-                            ticketHolderIds.value.toList(),
                         )
                     },
                 ) { Text("Только это") }
@@ -1316,7 +1318,6 @@ internal fun EventEditorDialog(
                             onSave(
                                 buildEvent(detachFromSeries = false),
                                 participantIds.value.toList(),
-                                ticketHolderIds.value.toList(),
                             )
                         },
                     ) { Text("Всю серию") }
@@ -1327,63 +1328,6 @@ internal fun EventEditorDialog(
     }
 }
 
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun FamilyTimePickerDialog(
-    initialHour: Int,
-    initialMinute: Int,
-    onDismiss: () -> Unit,
-    onConfirm: (Int, Int) -> Unit,
-) {
-    val state = rememberTimePickerState(
-        initialHour = initialHour,
-        initialMinute = initialMinute,
-        is24Hour = true,
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Время") },
-        text = { TimePicker(state = state) },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text("Ок") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
-}
-
-@Composable
-private fun ScheduleField(
-    label: String,
-    value: String,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = modifier.then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                },
-            )
-        }
-    }
-}
 
 private enum class ActivitiesView { DAY, WEEK, MONTH }
 
@@ -1455,27 +1399,7 @@ private fun ImagePreviewDialog(file: File, onDismiss: () -> Unit) {
     val bitmap = remember(file.path) {
         BitmapFactory.decodeFile(file.path)?.asImageBitmap()
     }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = "Билет",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                )
-            }
-        }
-    }
+    ZoomableImageDialog(bitmap = bitmap, contentDescription = "Билет", onDismiss = onDismiss)
 }
 
 private fun formatSize(bytes: Long): String =

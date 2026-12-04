@@ -62,7 +62,6 @@ object ConflictDiff {
         "note" to "Заметка",
         "category_id" to "Категория",
         "participant_ids" to "Участники",
-        "ticket_holder_ids" to "У кого билеты",
         "parent_id" to "Папка",
         "folder_id" to "Папка",
         "tag_ids" to "Теги",
@@ -70,6 +69,13 @@ object ConflictDiff {
         "color" to "Цвет",
         "kind" to "Тип",
     )
+
+    /** Запись помечена удалённой: deleted_at не null. */
+    fun deleted(json: String?): Boolean {
+        val obj = parseObject(json) ?: return false
+        val value = obj["deleted_at"] ?: return false
+        return value != JsonNull
+    }
 
     fun fields(localJson: String?, serverJson: String?): List<ConflictField> {
         val local = parseObject(localJson) ?: return emptyList()

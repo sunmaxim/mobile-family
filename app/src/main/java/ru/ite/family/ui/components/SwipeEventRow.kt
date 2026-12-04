@@ -98,7 +98,6 @@ internal fun SwipeEventRow(
                 event = item.event,
                 category = category,
                 participants = item.participants,
-                ticketHolders = item.ticketHolders,
                 attachments = attachments,
                 showDate = showDate,
                 onOpenAttachment = onOpenAttachment,

@@ -100,18 +100,19 @@ fun LockScreen(
             verticalArrangement = Arrangement.Center,
         ) {
             if (member != null) {
-                MemberAvatar(member, size = 64.dp)
+                MemberAvatar(member, size = 96.dp)
             } else {
                 Icon(
                     Icons.Default.Lock,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(64.dp),
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(20.dp))
             Text(
-                text = "Семья заблокирована",
+                // Имя приложения уже есть в системном диалоге — здесь только действие.
+                text = "Разблокировка",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -198,8 +199,8 @@ internal fun PinPad(
     enabled: Boolean,
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit,
-    onBiometric: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onBiometric: (() -> Unit)? = null,
 ) {
     val rows = listOf(
         listOf("1", "2", "3"),

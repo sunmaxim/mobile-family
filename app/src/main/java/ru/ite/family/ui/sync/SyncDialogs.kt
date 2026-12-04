@@ -406,6 +406,9 @@ private fun ConflictCard(
     val fields = remember(conflict.id) {
         ConflictDiff.fields(conflict.localJson, conflict.serverJson)
     }
+    // Пустой localJson — на телефоне запись удалена; пустой serverJson — удалена на сервере.
+    val localDeleted = conflict.localJson.isBlank() || ConflictDiff.deleted(conflict.localJson)
+    val serverDeleted = conflict.serverJson.isBlank() || ConflictDiff.deleted(conflict.serverJson)
     // По умолчанию каждое поле берём из «моей» версии; касание второй
     // колонки переключает только это поле — так собирается объединение.
     val choices = remember(conflict.id) { mutableStateMapOf<String, Boolean>() }
@@ -425,9 +428,18 @@ private fun ConflictCard(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            if (fields.isEmpty()) {
+            if (localDeleted || serverDeleted || fields.isEmpty()) {
                 Text(
-                    "По полям различий нет — выберите версию целиком.",
+                    when {
+                        localDeleted && !serverDeleted ->
+                            "Вы удалили это на телефоне, а на сервере запись ещё есть."
+                        serverDeleted && !localDeleted ->
+                            "На сервере запись удалена, а на телефоне остались изменения."
+                        localDeleted && serverDeleted ->
+                            "Удалено и на телефоне, и на сервере."
+                        else ->
+                            "По полям различий нет — выберите версию целиком."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -463,28 +475,52 @@ private fun ConflictCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = { onResolve(true) },
-                    modifier = Modifier.weight(1f).height(38.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text("Моя", maxLines = 1) }
-                TextButton(
-                    onClick = { onResolve(false) },
-                    modifier = Modifier.weight(1f).height(38.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text("Серверная", maxLines = 1) }
-                Button(
-                    enabled = fields.isNotEmpty(),
-                    onClick = {
-                        ConflictDiff.merge(
-                            localJson = conflict.localJson,
-                            serverJson = conflict.serverJson,
-                            useLocal = choices.toMap(),
-                        )?.let(onMerge)
-                    },
-                    modifier = Modifier.weight(1.25f).height(38.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text("Объединить", maxLines = 1) }
+                if (localDeleted) {
+                    TextButton(
+                        onClick = { onResolve(true) },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Удалить везде", maxLines = 1) }
+                    TextButton(
+                        onClick = { onResolve(false) },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Оставить на сервере", maxLines = 1) }
+                } else if (serverDeleted) {
+                    TextButton(
+                        onClick = { onResolve(false) },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Удалить на телефоне", maxLines = 1) }
+                    TextButton(
+                        onClick = { onResolve(true) },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Оставить у меня", maxLines = 1) }
+                } else {
+                    TextButton(
+                        onClick = { onResolve(true) },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Моя", maxLines = 1) }
+                    TextButton(
+                        onClick = { onResolve(false) },
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Серверная", maxLines = 1) }
+                    Button(
+                        enabled = fields.isNotEmpty(),
+                        onClick = {
+                            ConflictDiff.merge(
+                                localJson = conflict.localJson,
+                                serverJson = conflict.serverJson,
+                                useLocal = choices.toMap(),
+                            )?.let(onMerge)
+                        },
+                        modifier = Modifier.weight(1.25f).height(38.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text("Объединить", maxLines = 1) }
+                }
             }
         }
     }

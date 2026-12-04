@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ru.ite.family.util.openAddressInMaps
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -109,7 +110,6 @@ fun EventRow(
     event: EventEntity,
     category: CategoryEntity?,
     participants: List<MemberEntity> = emptyList(),
-    ticketHolders: List<MemberEntity> = emptyList(),
     attachments: List<EventAttachmentEntity> = emptyList(),
     showDate: Boolean = false,
     onOpenAttachment: (EventAttachmentEntity) -> Unit = {},
@@ -222,13 +222,6 @@ fun EventRow(
                     )
                 }
             }
-            if (ticketHolders.isNotEmpty()) {
-                Text(
-                    text = "Билеты у: " + ticketHolders.joinToString(", ") { it.name },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -299,9 +292,20 @@ fun TaskRow(
     item: TaskWithAssignees,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
+    compact: Boolean = false,
 ) {
     val task = item.task
     val overdue = taskIsOverdue(task)
+    val titleStyle = if (compact) {
+        MaterialTheme.typography.bodyLarge.copy(lineHeight = 18.sp)
+    } else {
+        MaterialTheme.typography.bodyLarge
+    }
+    val metaStyle = if (compact) {
+        MaterialTheme.typography.bodySmall.copy(lineHeight = 14.sp)
+    } else {
+        MaterialTheme.typography.bodySmall
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -317,7 +321,7 @@ fun TaskRow(
         Column(Modifier.weight(1f)) {
             Text(
                 text = task.title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = titleStyle,
                 textDecoration = if (task.status == "done") TextDecoration.LineThrough else null,
                 color = if (task.status == "done") {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -328,13 +332,13 @@ fun TaskRow(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = taskDueLabel(task),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = metaStyle,
                     color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (task.priority != "normal") {
                     Text(
                         text = if (task.priority == "high") "высокий" else "низкий",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = metaStyle,
                         color = if (task.priority == "high") {
                             MaterialTheme.colorScheme.error
                         } else {

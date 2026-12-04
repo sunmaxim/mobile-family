@@ -111,4 +111,13 @@ class ConflictDiffTest {
         assertTrue(ConflictDiff.fields("", "").isEmpty())
         assertNull(ConflictDiff.merge("не json", server, emptyMap()))
     }
+
+    @Test
+    fun deletedFlagIsDetected() {
+        assertTrue(ConflictDiff.deleted("""{"deleted_at":"2026-12-04T12:00:00+03:00"}"""))
+        assertFalse(ConflictDiff.deleted("""{"deleted_at":null}"""))
+        assertFalse(ConflictDiff.deleted("""{"title":"Живое"}"""))
+        assertFalse(ConflictDiff.deleted(""))
+    }
+
 }

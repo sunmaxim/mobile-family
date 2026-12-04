@@ -18,7 +18,6 @@ import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
 import ru.ite.family.data.local.EventParticipantEntity
-import ru.ite.family.data.local.EventTicketHolderEntity
 import ru.ite.family.data.local.DocumentEntity
 import ru.ite.family.data.local.DocumentTagEntity
 import ru.ite.family.data.local.FolderEntity
@@ -126,6 +125,16 @@ class SyncManager(
     }
 
     /** Семья и участники по коду — шаг выбора «это я» перед подключением. */
+    /**
+     * Ссылка `family://join` для QR. Код приглашения берём с сервера, чтобы после
+     * перевыпуска кода в админке в приложении не показывался устаревший.
+     */
+    suspend fun joinLink(): JoinLinkResponse {
+        val state = dao.state() ?: throw IllegalStateException("Сервер не подключён")
+        val token = tokenStore.load() ?: throw IllegalStateException("Сервер не подключён")
+        return api.joinLink(state.serverUrl, token)
+    }
+
     suspend fun peek(serverUrlRaw: String, inviteCode: String): PeekResponse {
         val serverUrl = normalizeServerUrl(serverUrlRaw)
         require(serverUrl.isNotEmpty()) { "Укажите адрес сервера" }
@@ -139,6 +148,9 @@ class SyncManager(
         val state = dao.state() ?: return SyncResult(notConnected = true)
         var pushed = 0
         var conflictCount = 0
+        // Удаление с устаревшей ревизией не должно требовать ручного разбора:
+        // один раз повторяем его с актуальной ревизией сервера.
+        val retriedDeletes = mutableSetOf<String>()
 
         while (true) {
             val changes = pendingChanges()
@@ -152,9 +164,15 @@ class SyncManager(
                 val local = changes.firstOrNull {
                     it.entity == conflict.entity && it.entityId == conflict.entityId
                 }
-                saveConflict(conflict, local)
-                ack(conflict.entity, conflict.entityId, local?.baseRevision ?: 0)
-                conflictCount++
+                val key = "${conflict.entity}:${conflict.entityId}"
+                if (local?.op == "delete" && retriedDeletes.add(key)) {
+                    // Локальное удаление важнее ревизии: повторяем с ревизией сервера.
+                    setSync(conflict.entity, conflict.entityId, conflict.revision, pending = true)
+                } else {
+                    saveConflict(conflict, local)
+                    ack(conflict.entity, conflict.entityId, local?.baseRevision ?: 0)
+                    conflictCount++
+                }
             }
             if (response.applied.isEmpty() && response.conflicts.isEmpty()) break
         }
@@ -405,7 +423,6 @@ class SyncManager(
         }
         dao.pendingEvents().forEach { event ->
             val participants = dao.eventParticipants(event.id).map { it.memberId }
-            val ticketHolders = dao.eventTicketHolders(event.id).map { it.memberId }
             changes += ChangeDto(
                 entity = "event",
                 entityId = event.id,
@@ -430,7 +447,6 @@ class SyncManager(
                             repeatUntilEpochDay = event.repeatUntilEpochDay,
                             reminderEnabled = event.reminderEnabled,
                             participantIds = participants,
-                            ticketHolderIds = ticketHolders,
                         ),
                     )
                 } else {
@@ -732,12 +748,6 @@ class SyncManager(
                         dto.participantIds.map { EventParticipantEntity(dto.id, it) },
                     )
                 }
-                dao.clearEventTicketHolders(dto.id)
-                if (dto.ticketHolderIds.isNotEmpty()) {
-                    dao.addEventTicketHolders(
-                        dto.ticketHolderIds.map { EventTicketHolderEntity(dto.id, it) },
-                    )
-                }
             }
             "event_attachment" -> {
                 val existing = dao.eventAttachment(change.entityId)
@@ -935,7 +945,7 @@ class SyncManager(
     ) {
         val localJson = local?.data?.toString().orEmpty()
         val title = runCatching {
-            val element = local?.data?.jsonObject
+            val element = local?.data?.jsonObject ?: conflict.server?.jsonObject
             element?.get("title")?.toString()?.trim('"')
                 ?: element?.get("name")?.toString()?.trim('"')
         }.getOrNull().orEmpty().ifBlank { conflict.entity }

@@ -30,16 +30,6 @@ data class EventWithParticipants(
         ),
     )
     val participants: List<MemberEntity> = emptyList(),
-    @Relation(
-        parentColumn = "id",
-        entityColumn = "id",
-        associateBy = Junction(
-            value = EventTicketHolderEntity::class,
-            parentColumn = "eventId",
-            entityColumn = "memberId",
-        ),
-    )
-    val ticketHolders: List<MemberEntity> = emptyList(),
 )
 
 data class ShoppingCardWithItems(

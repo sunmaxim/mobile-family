@@ -15,18 +15,22 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -60,7 +65,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import java.time.LocalDate
 import kotlinx.coroutines.delay
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.lock.LockScreen
@@ -194,9 +198,11 @@ class MainActivity : FragmentActivity() {
                 },
             )
             val info = BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Семья")
-                .setSubtitle("Подтвердите личность")
-                .setNegativeButtonText("Использовать PIN")
+                // Системный диалог уже показывает имя приложения сверху —
+                // не дублируем его в заголовке.
+                .setTitle("Вход в приложение")
+                .setSubtitle("Отпечаток пальца или PIN")
+                .setNegativeButtonText("Ввести PIN")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
                 .build()
             prompt.authenticate(info)
@@ -258,12 +264,14 @@ private fun FamilyRoot(vm: FamilyViewModel) {
     val todayEvents by vm.todayEvents.collectAsState()
     val tasks by vm.tasks.collectAsState()
     val cards by vm.cards.collectAsState()
-    val today = LocalDate.now()
-    val activitiesBadge = todayEvents.count { it.event.status == "planned" }
-    val tasksBadge = tasks.count {
-        it.task.status == "open" && it.task.dueDateEpochDay == today.toEpochDay()
+    val currentMember by vm.currentMember.collectAsState()
+    // Бейдж — только точка «есть что показать на странице», без счётчика.
+    val activitiesBadge = todayEvents.any { it.event.status == "planned" }
+    val tasksBadge = tasks.any { item ->
+        item.task.status == "open" &&
+            (item.assignees.isEmpty() || item.assignees.any { it.id == currentMember?.id })
     }
-    val shoppingBadge = cards.count { it.card.status == "active" }
+    val shoppingBadge = cards.any { it.card.status == "active" }
     val navColors = NavigationBarItemDefaults.colors(
         selectedIconColor = MaterialTheme.colorScheme.primary,
         selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -403,23 +411,27 @@ private fun androidx.navigation.NavHostController.navigateToTop(route: String) {
 }
 
 /**
- * Бейдж-счётчик на иконке нижней навигации. Цвет — тот же синий акцент,
+ * Точка на иконке нижней навигации: раздел непустой. Цифры не показываем —
+ * на экране и так видно, сколько элементов. Цвет — тот же синий акцент,
  * красный Material по умолчанию добавил бы третий цвет.
  */
 @Composable
-private fun NavBadge(count: Int, icon: @Composable () -> Unit) {
-    if (count <= 0) {
+private fun NavBadge(show: Boolean, icon: @Composable () -> Unit) {
+    if (!show) {
         icon()
         return
     }
     BadgedBox(
         badge = {
-            Badge(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ) {
-                Text(if (count > 99) "99+" else count.toString())
-            }
+            // Крупнее стандартной 6 dp и с ободком цвета фона — иначе точку
+            // на иконке почти не видно (инбокс, 04.12.2026).
+            Box(
+                Modifier
+                    .offset(x = 3.dp, y = (-3).dp)
+                    .size(11.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                    .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+            )
         },
     ) {
         icon()

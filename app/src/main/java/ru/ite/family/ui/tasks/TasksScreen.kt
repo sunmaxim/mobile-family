@@ -3,17 +3,20 @@ package ru.ite.family.ui.tasks
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
@@ -45,7 +48,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -59,14 +64,17 @@ import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.data.local.TaskEntity
 import ru.ite.family.data.local.TaskWithAssignees
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.components.FamilySwitch
+import ru.ite.family.ui.components.FamilyTimePickerDialog
+import ru.ite.family.ui.components.ScheduleField
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.TaskRow
 import ru.ite.family.ui.components.taskIsOverdue
-import ru.ite.family.util.asTimeLabel
-import ru.ite.family.util.fullRelativeLabel
+import ru.ite.family.util.relativeDayLabel
+import ru.ite.family.util.timeFormatter
 
 private enum class TaskFilter(val label: String) {
     MY("Мои"),
@@ -196,6 +204,7 @@ fun TasksScreen(
                             editorOpen = true
                         },
                         onToggle = { done -> vm.setTaskDone(item.task.id, done) },
+                        compact = true,
                     )
                 }
             }
@@ -231,7 +240,6 @@ private fun TaskEditorDialog(
     onSave: (TaskEntity, List<String>) -> Unit,
     onDelete: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val task = initial?.task
     var title by remember(initial) { mutableStateOf(task?.title.orEmpty()) }
     var description by remember(initial) { mutableStateOf(task?.description.orEmpty()) }
@@ -267,35 +275,60 @@ private fun TaskEditorDialog(
         )
     }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // Новая задача: курсор сразу в «Что сделать», клавиатура уже открыта.
+    val titleFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (initial == null) {
+            titleFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
 
+    // Полноэкранно, как редактор события: клавиатура не перекрывает поля,
+    // «Сохранить» закреплено снизу (IMP-23, инбокс 04.12).
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            shape = RoundedCornerShape(24.dp),
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
-            LazyColumn(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         if (initial == null) "Новая задача" else "Задача",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = onDismiss) { Text("Отмена") }
                 }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                 item {
                     FamilyTextField(
                         value = title,
                         onValueChange = { title = it },
                         label = { Text("Что сделать") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(titleFocus),
                         singleLine = true,
                     )
                 }
@@ -309,39 +342,89 @@ private fun TaskEditorDialog(
                     )
                 }
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(
+                    Text("Исполнители", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        adults.forEach { adult ->
+                            FilterChip(
                             colors = familyFilterChipColors(),
-                            selected = hasDue,
-                            onClick = { hasDue = !hasDue },
-                            label = { Text(if (hasDue) "Срок" else "Без срока") },
-                        )
-                        if (hasDue) {
-                            Spacer(Modifier.width(8.dp))
-                            TextButton(onClick = { showDatePicker = true }) {
-                                Text(dueDate.fullRelativeLabel())
-                            }
+                                selected = adult.id in assigneeIds.value,
+                                onClick = {
+                                    assigneeIds.value = if (adult.id in assigneeIds.value) {
+                                        assigneeIds.value - adult.id
+                                    } else {
+                                        assigneeIds.value + adult.id
+                                    }
+                                },
+                                label = { Text(adult.name) },
+                                leadingIcon = { MemberAvatar(adult, size = 20.dp) },
+                            )
                         }
                     }
                 }
+                // Срок — тоглом, как «Весь день» в событии: не чип, который меняет подпись.
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Срок", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (hasDue) "С датой" else "Без срока",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FamilySwitch(
+                            checked = hasDue,
+                            onCheckedChange = { on ->
+                                hasDue = on
+                                // Без срока не бывает повтора: правило требует дату.
+                                if (!on) repeatType = "none"
+                            },
+                        )
+                    }
+                }
                 if (hasDue) {
+                    // Как в событии: поля «Дата» и «Время» + быстрые часы.
                     item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = {
-                                val start = dueTime ?: LocalTime.of(12, 0)
-                                android.app.TimePickerDialog(
-                                    context,
-                                    { _, h, m -> dueTime = LocalTime.of(h, m) },
-                                    start.hour,
-                                    start.minute,
-                                    true,
-                                ).show()
-                            }) {
-                                Text(dueTime?.let { "Время: ${(it.hour * 60 + it.minute).asTimeLabel()}" } ?: "Время не задано")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ScheduleField(
+                                label = "Дата",
+                                value = dueDate.relativeDayLabel(),
+                                enabled = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showDatePicker = true },
+                            )
+                            ScheduleField(
+                                label = "Время",
+                                value = dueTime?.format(timeFormatter) ?: "Не задано",
+                                enabled = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = { showTimePicker = true },
+                            )
+                        }
+                    }
+                    item {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(9, 10, 12, 15, 18, 20).forEach { presetHour ->
+                                FilterChip(
+                                    colors = familyFilterChipColors(),
+                                    selected = dueTime == LocalTime.of(presetHour, 0),
+                                    onClick = { dueTime = LocalTime.of(presetHour, 0) },
+                                    label = { Text("%02d:00".format(presetHour)) },
+                                )
                             }
-                            if (dueTime != null) {
-                                TextButton(onClick = { dueTime = null }) { Text("Сбросить") }
-                            }
+                            // Для задачи время необязательно — в отличие от события.
+                            FilterChip(
+                                colors = familyFilterChipColors(),
+                                selected = dueTime == null,
+                                onClick = { dueTime = null },
+                                label = { Text("Без времени") },
+                            )
                         }
                     }
                 }
@@ -433,80 +516,56 @@ private fun TaskEditorDialog(
                         }
                     }
                 }
-                item {
-                    Text("Исполнители", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        adults.forEach { adult ->
-                            FilterChip(
-                            colors = familyFilterChipColors(),
-                                selected = adult.id in assigneeIds.value,
-                                onClick = {
-                                    assigneeIds.value = if (adult.id in assigneeIds.value) {
-                                        assigneeIds.value - adult.id
-                                    } else {
-                                        assigneeIds.value + adult.id
-                                    }
-                                },
-                                label = { Text(adult.name) },
-                                leadingIcon = { MemberAvatar(adult, size = 20.dp) },
-                            )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (initial != null) {
+                        TextButton(onClick = { confirmDelete = true }) {
+                            Text("Удалить", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        enabled = title.isNotBlank(),
+                        onClick = {
+                            onSave(
+                                TaskEntity(
+                                    id = task?.id ?: UUID.randomUUID().toString(),
+                                    title = title.trim(),
+                                    description = description.trim(),
+                                    dueDateEpochDay = if (hasDue) dueDate.toEpochDay() else null,
+                                    dueTimeMinutes = if (hasDue && dueTime != null) {
+                                        dueTime!!.hour * 60 + dueTime!!.minute
+                                    } else {
+                                        null
+                                    },
+                                    priority = priority,
+                                    status = task?.status ?: "open",
+                                    seriesId = task?.seriesId,
+                                    repeatWeekdays = if (repeatType == "weekly") {
+                                        weekdaysToMask(weekdays)
+                                    } else {
+                                        0
+                                    },
+                                    repeatMonthlyDay = if (repeatType == "monthly") monthlyDay else 0,
+                                    repeatUntilEpochDay = if (repeatType != "none") {
+                                        dueDate.plusMonths(6).toEpochDay()
+                                    } else {
+                                        null
+                                    },
+                                    revision = task?.revision ?: 0,
+                                    createdAt = task?.createdAt ?: System.currentTimeMillis(),
+                                    updatedAt = System.currentTimeMillis(),
+                                ),
+                                assigneeIds.value.toList(),
+                            )
+                        },
                     ) {
-                        if (initial != null) {
-                            TextButton(onClick = { confirmDelete = true }) {
-                                Text("Удалить", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onDismiss) { Text("Отмена") }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            enabled = title.isNotBlank(),
-                            onClick = {
-                                onSave(
-                                    TaskEntity(
-                                        id = task?.id ?: UUID.randomUUID().toString(),
-                                        title = title.trim(),
-                                        description = description.trim(),
-                                        dueDateEpochDay = if (hasDue) dueDate.toEpochDay() else null,
-                                        dueTimeMinutes = if (hasDue && dueTime != null) {
-                                            dueTime!!.hour * 60 + dueTime!!.minute
-                                        } else {
-                                            null
-                                        },
-                                        priority = priority,
-                                        status = task?.status ?: "open",
-                                        seriesId = task?.seriesId,
-                                        repeatWeekdays = if (repeatType == "weekly") {
-                                            weekdaysToMask(weekdays)
-                                        } else {
-                                            0
-                                        },
-                                        repeatMonthlyDay = if (repeatType == "monthly") monthlyDay else 0,
-                                        repeatUntilEpochDay = if (repeatType != "none") {
-                                            dueDate.plusMonths(6).toEpochDay()
-                                        } else {
-                                            null
-                                        },
-                                        revision = task?.revision ?: 0,
-                                        createdAt = task?.createdAt ?: System.currentTimeMillis(),
-                                        updatedAt = System.currentTimeMillis(),
-                                    ),
-                                    assigneeIds.value.toList(),
-                                )
-                            },
-                        ) {
-                            Text("Сохранить")
-                        }
+                        Text("Сохранить")
                     }
                 }
             }
@@ -531,6 +590,18 @@ private fun TaskEditorDialog(
         ) {
             DatePicker(state = state)
         }
+    }
+
+    if (showTimePicker) {
+        FamilyTimePickerDialog(
+            initialHour = dueTime?.hour ?: 12,
+            initialMinute = dueTime?.minute ?: 0,
+            onDismiss = { showTimePicker = false },
+            onConfirm = { h, m ->
+                dueTime = LocalTime.of(h, m)
+                showTimePicker = false
+            },
+        )
     }
 
     if (confirmDelete && task != null) {

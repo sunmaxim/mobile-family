@@ -35,12 +35,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -49,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.ShoppingCardWithItems
@@ -90,6 +96,27 @@ fun TodayScreen(
     var showConflicts by remember { mutableStateOf(false) }
     // Тап по событию открывает его карточку прямо на «Сегодня».
     var editorEvent by remember { mutableStateOf<EventWithParticipants?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Свайп — быстрый, но случайный. Сразу после него даём «Отменить» и
+    // возвращаем прежний статус, чтобы не лезть в карточку события.
+    val changeStatus: (EventWithParticipants, String) -> Unit = { item, status ->
+        val previous = item.event.status
+        if (previous != status) {
+            vm.setEventStatus(item.event.id, status)
+            scope.launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = if (status == "done") "Отмечено «Состоялось»" else "Отменено",
+                    actionLabel = "Отменить",
+                    duration = SnackbarDuration.Long,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    vm.setEventStatus(item.event.id, previous)
+                }
+            }
+        }
+    }
 
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     val today = LocalDate.now()
@@ -101,6 +128,7 @@ fun TodayScreen(
     val pendingItems = activeCards.sumOf { card -> card.liveItems.count { !it.checked } }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             var menu by remember { mutableStateOf(false) }
             Column(horizontalAlignment = Alignment.End) {
@@ -228,7 +256,7 @@ fun TodayScreen(
                         // День недели и дата — часть карточки «Ближайших событий».
                         showDate = true,
                         onOpen = { editorEvent = item },
-                        onStatus = { status -> vm.setEventStatus(item.event.id, status) },
+                        onStatus = { status -> changeStatus(item, status) },
                         onOpenAttachment = { attachment ->
                             vm.downloadAttachment(attachment.id) { file ->
                                 openFile(context, file, attachment.contentType)
@@ -251,6 +279,7 @@ fun TodayScreen(
                         item = task,
                         onClick = onOpenTasks,
                         onToggle = { vm.setTaskDone(task.task.id, it) },
+                        compact = true,
                     )
                 }
             }
@@ -301,8 +330,8 @@ fun TodayScreen(
             members = members.orEmpty(),
             seriesHint = null,
             onDismiss = { editorEvent = null },
-            onSave = { event, participantIds, ticketHolderIds ->
-                vm.saveEvent(event, participantIds, ticketHolderIds)
+            onSave = { event, participantIds ->
+                vm.saveEvent(event, participantIds)
                 editorEvent = null
             },
             onDelete = { id ->

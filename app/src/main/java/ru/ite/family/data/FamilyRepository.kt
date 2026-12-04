@@ -326,12 +326,10 @@ class FamilyRepository(private val db: FamilyDatabase) {
     suspend fun saveEvent(
         event: EventEntity,
         participantIds: List<String> = emptyList(),
-        ticketHolderIds: List<String> = emptyList(),
     ) {
         eventDao.upsertWithParticipants(
             event.copy(updatedAt = System.currentTimeMillis(), pendingSync = true),
             participantIds,
-            ticketHolderIds,
         )
     }
 
@@ -342,7 +340,6 @@ class FamilyRepository(private val db: FamilyDatabase) {
     suspend fun saveEventSeries(
         event: EventEntity,
         participantIds: List<String>,
-        ticketHolderIds: List<String> = emptyList(),
     ) {
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault()
@@ -395,7 +392,6 @@ class FamilyRepository(private val db: FamilyDatabase) {
                         updatedAt = now,
                     ),
                     participantIds,
-                    ticketHolderIds,
                 )
             }
             date = date.plusDays(1)

@@ -36,6 +36,7 @@ import ru.ite.family.data.local.SyncStateEntity
 import ru.ite.family.data.local.TaskEntity
 import ru.ite.family.data.local.TaskWithAssignees
 import ru.ite.family.data.sync.ApiException
+import ru.ite.family.data.sync.JoinLinkResponse
 import ru.ite.family.data.sync.JoinMember
 import ru.ite.family.data.sync.PeekResponse
 import ru.ite.family.data.sync.SyncScheduler
@@ -43,6 +44,13 @@ import ru.ite.family.ui.theme.ThemeMode
 import ru.ite.family.util.endExclusiveMillis
 import ru.ite.family.util.startMillis
 import ru.ite.family.util.startOfDayMillis
+
+/** Состояние окна «QR для подключения телефона». */
+data class JoinQrState(
+    val loading: Boolean = false,
+    val link: JoinLinkResponse? = null,
+    val error: String? = null,
+)
 
 class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -101,6 +109,26 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _peeking = MutableStateFlow(false)
     val peeking: StateFlow<Boolean> = _peeking
+
+    private val _joinQr = MutableStateFlow(JoinQrState())
+    val joinQr: StateFlow<JoinQrState> = _joinQr
+
+    /** Загрузить ссылку для QR с сервера (код приглашения в приложении не хранится). */
+    fun loadJoinQr() {
+        if (_joinQr.value.loading) return
+        _joinQr.value = JoinQrState(loading = true)
+        scope.launch {
+            _joinQr.value = try {
+                JoinQrState(link = sync.joinLink())
+            } catch (error: Exception) {
+                JoinQrState(error = error.message ?: "Не удалось получить QR")
+            }
+        }
+    }
+
+    fun clearJoinQr() {
+        _joinQr.value = JoinQrState()
+    }
 
     val currentMemberId = MutableStateFlow(container.currentMemberId())
 
@@ -770,13 +798,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun saveEvent(
         event: EventEntity,
         participantIds: List<String>,
-        ticketHolderIds: List<String>,
     ) {
         scope.launch {
             if (event.repeatWeekdays != 0 || event.repeatMonthlyDay > 0) {
-                repo.saveEventSeries(event, participantIds, ticketHolderIds)
+                repo.saveEventSeries(event, participantIds)
             } else {
-                repo.saveEvent(event, participantIds, ticketHolderIds)
+                repo.saveEvent(event, participantIds)
             }
             refreshRemindersNow()
             scheduleSync()

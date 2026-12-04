@@ -46,7 +46,6 @@ data class EventDto(
     @SerialName("repeat_until_epoch_day") val repeatUntilEpochDay: Long? = null,
     @SerialName("reminder_enabled") val reminderEnabled: Boolean = true,
     @SerialName("participant_ids") val participantIds: List<String> = emptyList(),
-    @SerialName("ticket_holder_ids") val ticketHolderIds: List<String> = emptyList(),
 )
 
 @Serializable
@@ -174,14 +173,16 @@ data class JoinResponse(
     val token: String,
     @SerialName("device_id") val deviceId: String,
     @SerialName("member_id") val memberId: String,
-    val cursor: Long = 0,
     val family: FamilyDto,
+    // Полные данные приходят сразу после через /sync; в join — только участники.
     val members: List<MemberDto> = emptyList(),
-    val categories: List<CategoryDto> = emptyList(),
-    val tasks: List<TaskDto> = emptyList(),
-    val cards: List<CardDto> = emptyList(),
-    val items: List<ItemDto> = emptyList(),
-    val events: List<EventDto> = emptyList(),
+)
+
+/** Ссылка family://join, которую приложение показывает в QR для нового телефона. */
+@Serializable
+data class JoinLinkResponse(
+    val server: String = "",
+    val link: String,
 )
 
 @Serializable

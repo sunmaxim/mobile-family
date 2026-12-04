@@ -76,12 +76,6 @@ data class EventParticipantEntity(
     val memberId: String,
 )
 
-@Entity(tableName = "event_ticket_holders", primaryKeys = ["eventId", "memberId"])
-data class EventTicketHolderEntity(
-    val eventId: String,
-    val memberId: String,
-)
-
 @Entity(tableName = "tasks", indices = [Index("status"), Index("dueDateEpochDay")])
 data class TaskEntity(
     @PrimaryKey val id: String,

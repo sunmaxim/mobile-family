@@ -30,21 +30,19 @@ class FamilyApi(
         encodeDefaults = true
     },
     deviceKey: String? = null,
+    appVersion: String? = null,
 ) {
     // Ключ установки едет с каждым запросом: сервер привязывает его к текущей
     // сессии, чтобы после обновления приложения телефон стал одним устройством
-    // без повторного подключения (Q-27).
-    private val client: OkHttpClient = if (deviceKey.isNullOrBlank()) {
-        client
-    } else {
-        client.newBuilder()
-            .addInterceptor { chain ->
-                chain.proceed(
-                    chain.request().newBuilder().header("X-Device-Key", deviceKey).build(),
-                )
-            }
-            .build()
-    }
+    // без повторного подключения (Q-27). Версия — для админки (C4).
+    private val client: OkHttpClient = client.newBuilder()
+        .addInterceptor { chain ->
+            val builder = chain.request().newBuilder()
+            if (!deviceKey.isNullOrBlank()) builder.header("X-Device-Key", deviceKey)
+            if (!appVersion.isNullOrBlank()) builder.header("X-App-Version", appVersion)
+            chain.proceed(builder.build())
+        }
+        .build()
 
     private val contentType = "application/json".toMediaType()
 
@@ -56,6 +54,12 @@ class FamilyApi(
     suspend fun peek(serverUrl: String, inviteCode: String): PeekResponse =
         post("$serverUrl/api/v1/join/peek", json.encodeToString(PeekRequest(inviteCode))) { body ->
             json.decodeFromString<PeekResponse>(body)
+        }
+
+    /** QR для подключения нового телефона: ссылку отдаёт сервер подключённому устройству. */
+    suspend fun joinLink(serverUrl: String, token: String): JoinLinkResponse =
+        get("$serverUrl/api/v1/join/link", token) { body ->
+            json.decodeFromString<JoinLinkResponse>(body)
         }
 
     /** Сервер отвечает? Короткий запрос без токена — для индикатора «онлайн/офлайн». */
@@ -75,7 +79,9 @@ class FamilyApi(
     }
 
     suspend fun pull(serverUrl: String, token: String, since: Long): PullResponse =
-        get("$serverUrl/api/v1/sync?since=$since&limit=200", token)
+        get("$serverUrl/api/v1/sync?since=$since&limit=200", token) { body ->
+            json.decodeFromString<PullResponse>(body)
+        }
 
     suspend fun push(serverUrl: String, token: String, changes: List<ChangeDto>): PushResponse =
         post("$serverUrl/api/v1/sync", json.encodeToString(PushRequest(changes)), token) { body ->
@@ -204,10 +210,14 @@ class FamilyApi(
         execute(request) { }
     }
 
-    private suspend fun get(url: String, token: String?): PullResponse = withContext(Dispatchers.IO) {
+    private suspend fun <T> get(
+        url: String,
+        token: String?,
+        parse: (String) -> T,
+    ): T = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(url).get()
         if (token != null) builder.header("Authorization", "Bearer $token")
-        execute(builder.build()) { body -> json.decodeFromString<PullResponse>(body) }
+        execute(builder.build(), parse)
     }
 
     private suspend fun <T> post(

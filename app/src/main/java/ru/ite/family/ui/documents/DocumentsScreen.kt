@@ -11,6 +11,8 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,24 +69,32 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
@@ -95,6 +105,7 @@ import ru.ite.family.data.local.DocumentWithTags
 import ru.ite.family.data.local.FolderEntity
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.EmptyHint
+import ru.ite.family.ui.components.ZoomableImageDialog
 import ru.ite.family.util.dayMonthYear
 
 @Composable
@@ -1015,29 +1026,7 @@ private fun TagCloudDialog(
 @Composable
 private fun ImageDialog(file: File, onDismiss: () -> Unit) {
     val bitmap = remember(file.path) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = "Документ",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                )
-            } else {
-                Text("Не удалось открыть изображение", color = Color.White)
-            }
-        }
-    }
+    ZoomableImageDialog(bitmap = bitmap, contentDescription = "Документ", onDismiss = onDismiss)
 }
 
 @Composable
@@ -1054,6 +1043,11 @@ private fun PdfDialog(file: File, onDismiss: () -> Unit) {
             }.getOrNull()
         }
         DisposableEffect(renderer) { onDispose { renderer?.close() } }
+        var page by remember { mutableIntStateOf(0) }
+        var scale by remember { mutableFloatStateOf(1f) }
+        var offset by remember { mutableStateOf(Offset.Zero) }
+        var viewport by remember { mutableStateOf(IntSize.Zero) }
+
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             if (renderer == null) {
                 Text(
@@ -1062,33 +1056,106 @@ private fun PdfDialog(file: File, onDismiss: () -> Unit) {
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(renderer.pageCount) { index ->
-                        val bitmap = remember(index) { renderPdfPage(renderer, index) }
-                        if (bitmap != null) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "Страница ${index + 1}",
-                                modifier = Modifier.fillMaxWidth(),
-                                contentScale = ContentScale.FillWidth,
-                            )
+                val bitmap = remember(page, renderer) { renderPdfPage(renderer, page) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onSizeChanged { viewport = it }
+                        .pointerInput(page) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val next = (scale * zoom).coerceIn(1f, 5f)
+                                scale = next
+                                offset = if (next <= 1.01f) {
+                                    Offset.Zero
+                                } else {
+                                    clampOffset(offset + pan, next, viewport)
+                                }
+                            }
                         }
+                        .pointerInput(page) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.01f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                        offset = clampOffset(Offset.Zero, 2.5f, viewport)
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "Страница ${page + 1}",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y,
+                                ),
+                            contentScale = ContentScale.Fit,
+                        )
                     }
                 }
+
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.align(Alignment.TopEnd),
                 ) {
                     Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = Color.White)
                 }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    TextButton(
+                        enabled = page > 0,
+                        onClick = {
+                            page -= 1
+                            scale = 1f
+                            offset = Offset.Zero
+                        },
+                    ) { Text("‹", color = Color.White, fontSize = 28.sp) }
+                    Text(
+                        "${page + 1} / ${renderer.pageCount}",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(
+                        enabled = page < renderer.pageCount - 1,
+                        onClick = {
+                            page += 1
+                            scale = 1f
+                            offset = Offset.Zero
+                        },
+                    ) { Text("›", color = Color.White, fontSize = 28.sp) }
+                }
             }
         }
     }
 }
 
+private fun clampOffset(offset: Offset, scale: Float, viewport: IntSize): Offset {
+    val maxX = viewport.width * (scale - 1f) / 2f
+    val maxY = viewport.height * (scale - 1f) / 2f
+    return Offset(
+        offset.x.coerceIn(-maxX, maxX),
+        offset.y.coerceIn(-maxY, maxY),
+    )
+}
+
 private fun renderPdfPage(renderer: PdfRenderer, index: Int): Bitmap? = runCatching {
     renderer.openPage(index).use { page ->
-        val width = 1000
+        val width = 1400
         val height = (width * page.height.toFloat() / page.width).toInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(AndroidColor.WHITE)

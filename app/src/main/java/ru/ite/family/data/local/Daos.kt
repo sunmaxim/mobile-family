@@ -60,8 +60,10 @@ interface EventDao {
 
     @Transaction
     @Query(
-        "SELECT * FROM events WHERE deletedAt IS NULL AND startsAt >= :from " +
-            "ORDER BY startsAt LIMIT :limit",
+        // Отменённые не попадают в «Ближайшие» на «Сегодня»: там нужен чистый список.
+        // В «Активностях» они остаются — там отмена видна в списках.
+        "SELECT * FROM events WHERE deletedAt IS NULL AND status != 'cancelled' " +
+            "AND startsAt >= :from ORDER BY startsAt LIMIT :limit",
     )
     fun observeUpcoming(from: Long, limit: Int): Flow<List<EventWithParticipants>>
 
@@ -88,23 +90,14 @@ interface EventDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addParticipants(participants: List<EventParticipantEntity>)
 
-    @Query("DELETE FROM event_ticket_holders WHERE eventId = :eventId")
-    suspend fun clearTicketHolders(eventId: String)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun addTicketHolders(holders: List<EventTicketHolderEntity>)
-
     @Transaction
     suspend fun upsertWithParticipants(
         event: EventEntity,
         memberIds: List<String>,
-        ticketHolderIds: List<String> = emptyList(),
     ) {
         upsert(event)
         clearParticipants(event.id)
         addParticipants(memberIds.map { EventParticipantEntity(event.id, it) })
-        clearTicketHolders(event.id)
-        addTicketHolders(ticketHolderIds.map { EventTicketHolderEntity(event.id, it) })
     }
 
     @Query("UPDATE events SET status = :status, updatedAt = :now, pendingSync = 1 WHERE id = :id")
@@ -290,9 +283,6 @@ interface SyncDao {
     @Query("SELECT * FROM event_participants WHERE eventId = :eventId")
     suspend fun eventParticipants(eventId: String): List<EventParticipantEntity>
 
-    @Query("SELECT * FROM event_ticket_holders WHERE eventId = :eventId")
-    suspend fun eventTicketHolders(eventId: String): List<EventTicketHolderEntity>
-
     @Query("UPDATE tasks SET revision = :revision, pendingSync = 0 WHERE id = :id")
     suspend fun ackTask(id: String, revision: Long)
 
@@ -343,12 +333,6 @@ interface SyncDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addEventParticipants(participants: List<EventParticipantEntity>)
-
-    @Query("DELETE FROM event_ticket_holders WHERE eventId = :eventId")
-    suspend fun clearEventTicketHolders(eventId: String)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun addEventTicketHolders(holders: List<EventTicketHolderEntity>)
 
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun task(id: String): TaskEntity?

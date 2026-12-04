@@ -1,7 +1,5 @@
 package ru.ite.family.ui.settings
 
-import android.content.Intent
-import android.net.Uri
 import androidx.biometric.BiometricManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -81,6 +79,8 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
             BiometricManager.BIOMETRIC_SUCCESS
     }
     var lockFlow by remember { mutableStateOf<LockFlow?>(null) }
+    var qrOpen by remember { mutableStateOf(false) }
+    val joinQr by vm.joinQr.collectAsState()
     val syncState by vm.syncState.collectAsState()
     val members by vm.members.collectAsState()
     val currentId by vm.currentMemberId.collectAsState()
@@ -227,9 +227,8 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
                     if (serverUrl.isNotBlank()) {
                         TextButton(
                             onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(serverUrl)))
-                                }
+                                qrOpen = true
+                                vm.loadJoinQr()
                             },
                         ) {
                             Icon(Icons.Default.QrCode2, contentDescription = null)
@@ -449,6 +448,16 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
             },
         )
         null -> Unit
+    }
+
+    if (qrOpen) {
+        JoinQrDialog(
+            state = joinQr,
+            onDismiss = {
+                qrOpen = false
+                vm.clearJoinQr()
+            },
+        )
     }
 }
 

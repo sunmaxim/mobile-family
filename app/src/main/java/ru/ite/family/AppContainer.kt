@@ -16,7 +16,13 @@ class AppContainer(context: Context) {
     val repository = FamilyRepository(FamilyDatabase.get(context))
 
     private val tokenStore = TokenStore(context)
-    private val api = FamilyApi(deviceKey = tokenStore.deviceKey())
+    private val appVersion = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull()
+    private val api = FamilyApi(
+        deviceKey = tokenStore.deviceKey(),
+        appVersion = appVersion,
+    )
     val syncManager = SyncManager(FamilyDatabase.get(context), api, tokenStore)
 
     val appLock = AppLock(context)
