@@ -9,9 +9,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -72,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
+import ru.ite.family.ui.components.SwipeActionRow
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 
@@ -190,64 +188,18 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                 item { EmptyHint("Список пуст. Добавьте первый пункт.") }
             } else {
                 items(items, key = { it.id }) { item ->
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        confirmValueChange = { value ->
-                            when (value) {
-                                // Влево — отметить/вернуть (удобно правше).
-                                SwipeToDismissBoxValue.EndToStart ->
-                                    vm.setItemChecked(item.id, !item.checked)
-                                // Вправо — удалить, со страховкой «Вернуть».
-                                SwipeToDismissBoxValue.StartToEnd -> deleteWithUndo(item.id)
-                                else -> {}
-                            }
-                            false
-                        },
-                    )
-                    SwipeToDismissBox(
-                        state = dismissState,
-                        backgroundContent = {
-                            val checking =
-                                dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart
-                            val color = if (checking) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(color.copy(alpha = 0.16f))
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = if (checking) {
-                                    Arrangement.End
-                                } else {
-                                    Arrangement.Start
-                                },
-                            ) {
-                                if (checking) {
-                                    Text(
-                                        if (item.checked) "Вернуть" else "Куплено",
-                                        color = color,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = color)
-                                } else {
-                                    Icon(Icons.Default.Delete, contentDescription = null, tint = color)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Удалить", color = color, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        },
+                    SwipeActionRow(
+                        swipeLeftLabel = if (item.checked) "Вернуть" else "Куплено",
+                        swipeLeftIcon = Icons.Default.Check,
+                        swipeLeftColor = MaterialTheme.colorScheme.secondary,
+                        swipeRightLabel = "Удалить",
+                        swipeRightIcon = Icons.Default.Delete,
+                        swipeRightColor = MaterialTheme.colorScheme.error,
+                        // item читается в момент жеста, а не в момент создания
+                        // состояния: поэтому повторный свайп влево снимает отметку.
+                        onSwipeLeft = { vm.setItemChecked(item.id, !item.checked) },
+                        onSwipeRight = { deleteWithUndo(item.id) },
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.background),
-                        ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -322,7 +274,6 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                             )
                         }
                     }
-                        }
                     }
                 }
             }
