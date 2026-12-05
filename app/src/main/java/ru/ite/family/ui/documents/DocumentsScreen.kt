@@ -830,6 +830,7 @@ private fun NameDialog(
                 value = value,
                 onValueChange = { value = it },
                 singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester),
@@ -940,6 +941,7 @@ private fun TagsDialog(
                     value = input,
                     onValueChange = { input = it },
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 10.dp),
@@ -999,6 +1001,7 @@ private fun TagCloudDialog(
                     onValueChange = { filter = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge,
                     placeholder = { Text("Поиск тега") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 )

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -93,9 +94,32 @@ class MainActivity : FragmentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+
     /** Приложение вернулось на экран: блокируем, только если телефон блокировали. */
     private val processLifecycle = object : DefaultLifecycleObserver {
         override fun onStart(owner: LifecycleOwner) {
+            (application as FamilyApp).container.onForeground()
+        }
+
+        /**
+         * Экран гас по таймеру (не кнопкой): системный ACTION_SCREEN_OFF иногда
+         * до нас не доходит. Если в момент ухода в фон дисплей уже не интерактивен —
+         * телефон заблокирован, значит при возврате нужен PIN. Пикер файлов и камера
+         * экран не гасят, поэтому их это не задевает.
+         */
+        override fun onStop(owner: LifecycleOwner) {
+            if (!power.isInteractive) (application as FamilyApp).container.onScreenOff()
+        }
+    }
+
+    /**
+     * Возврат именно в эту Activity. На части прошивок после гашения экрана по
+     * таймеру приходит только ON_RESUME без ON_START (процесс не уходил в фон),
+     * и блокировка пропускалась (инбокс, 05.12.2026).
+     */
+    private val activityLifecycle = LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_RESUME) {
             (application as FamilyApp).container.onForeground()
         }
     }
@@ -122,6 +146,7 @@ class MainActivity : FragmentActivity() {
         }
         enableEdgeToEdge()
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycle)
+        lifecycle.addObserver(activityLifecycle)
         ContextCompat.registerReceiver(
             this,
             screenReceiver,
@@ -174,6 +199,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onDestroy() {
         ProcessLifecycleOwner.get().lifecycle.removeObserver(processLifecycle)
+        lifecycle.removeObserver(activityLifecycle)
         runCatching { unregisterReceiver(screenReceiver) }
         super.onDestroy()
     }

@@ -50,6 +50,18 @@ class SyncErrorMessageTest {
     }
 
     @Test
+    fun `ответ сервера — не путаем с отсутствием связи`() {
+        assertEquals(
+            "Сервер отклонил данные (422)",
+            syncErrorMessage(ApiException(422, "HTTP 422: Список покупок не найден")),
+        )
+        assertEquals(
+            "Ошибка на сервере (500)",
+            syncErrorMessage(ApiException(500, "HTTP 500")),
+        )
+    }
+
+    @Test
     fun `прочая ошибка показывается своим текстом`() {
         assertEquals("Есть конфликты", syncErrorMessage(RuntimeException("Есть конфликты")))
     }

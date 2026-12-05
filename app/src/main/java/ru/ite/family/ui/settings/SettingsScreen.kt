@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +47,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ite.family.data.local.MemberEntity
@@ -383,7 +389,15 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
     }
 
     editMember?.let { member ->
-        var name by remember(member.id) { mutableStateOf(member.name) }
+        var name by remember(member.id) {
+            mutableStateOf(TextFieldValue(member.name, TextRange(0, member.name.length)))
+        }
+        val nameFocus = remember { FocusRequester() }
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(member.id) {
+            nameFocus.requestFocus()
+            keyboard?.show()
+        }
         AlertDialog(
             onDismissRequest = { editMember = null },
             title = { Text("Имя") },
@@ -393,13 +407,16 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
                     onValueChange = { name = it },
                     label = { Text("Как зовут") },
                     singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(nameFocus),
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = name.isNotBlank(),
+                    enabled = name.text.isNotBlank(),
                     onClick = {
-                        vm.renameMember(member.id, name)
+                        vm.renameMember(member.id, name.text)
                         editMember = null
                     },
                 ) { Text("Сохранить") }

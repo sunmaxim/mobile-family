@@ -39,7 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -238,22 +243,42 @@ private fun ShoppingCardRow(
 @Composable
 private fun CreateCardDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     val formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
-    var title by remember { mutableStateOf("Список ${LocalDate.now().format(formatter)}") }
+    val defaultTitle = remember { "Список ${LocalDate.now().format(formatter)}" }
+    // Курсор сразу в названии и клавиатура открыта: имя по умолчанию можно дописать
+    // или стереть, не разыскивая поле (инбокс, 05.12.2026).
+    var title by remember {
+        mutableStateOf(TextFieldValue(defaultTitle, TextRange(defaultTitle.length)))
+    }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        keyboard?.show()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Новый список") },
+        title = {
+            Text(
+                "Новый список",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             FamilyTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Название") },
                 singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus),
             )
         },
         confirmButton = {
             TextButton(
-                enabled = title.isNotBlank(),
-                onClick = { onCreate(title.trim()) },
+                enabled = title.text.isNotBlank(),
+                onClick = { onCreate(title.text.trim()) },
             ) { Text("Создать") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
@@ -268,22 +293,40 @@ fun RenameCardDialog(
     heading: String = "Переименовать список",
     label: String = "Название",
 ) {
-    var title by remember(initial) { mutableStateOf(initial) }
+    // Старое имя выделено целиком: набрал новое — сохранил, как в «Документах».
+    var title by remember(initial) {
+        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
+    }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(initial) {
+        focus.requestFocus()
+        keyboard?.show()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(heading) },
+        title = {
+            Text(
+                heading,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             FamilyTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text(label) },
                 singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus),
             )
         },
         confirmButton = {
             TextButton(
-                enabled = title.isNotBlank(),
-                onClick = { onRename(title.trim()) },
+                enabled = title.text.isNotBlank(),
+                onClick = { onRename(title.text.trim()) },
             ) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },

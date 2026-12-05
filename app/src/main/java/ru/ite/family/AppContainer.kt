@@ -71,14 +71,9 @@ class AppContainer(context: Context) {
     }
 
     fun onForeground() {
-        if (!appLock.isEnabled || _locked.value) {
-            screenLocked = false
-            return
-        }
-        if (screenLocked) {
-            _locked.value = true
-            screenLocked = false
-        }
+        val lock = shouldLockOnForeground(appLock.isEnabled, _locked.value, screenLocked)
+        screenLocked = false
+        if (lock) _locked.value = true
     }
 
     fun lockNow() {
@@ -131,3 +126,14 @@ class AppContainer(context: Context) {
 
     }
 }
+
+/**
+ * Нужно ли запереть приложение при возврате на экран. Запираем, только если защита
+ * включена, приложение ещё открыто и экран гас (телефон блокировали). Уход в пикер
+ * файлов или камеру экран не гасит — сеанс работы не прерывается.
+ */
+internal fun shouldLockOnForeground(
+    protectionEnabled: Boolean,
+    alreadyLocked: Boolean,
+    screenWasOff: Boolean,
+): Boolean = protectionEnabled && !alreadyLocked && screenWasOff
