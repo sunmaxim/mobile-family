@@ -65,8 +65,14 @@ fun LockScreen(
     val blocked = blockedUntil() > now
     val blockedSeconds = ((blockedUntil() - now) / 1000).coerceAtLeast(0)
 
-    LaunchedEffect(Unit) {
-        if (biometricAvailable) onBiometric()
+    LaunchedEffect(biometricAvailable) {
+        if (biometricAvailable) {
+            // Сразу после пробуждения (особенно по таймеру экрана) Activity может быть
+            // ещё не готова показать системный диалог — тогда BiometricPrompt молча не
+            // появляется. Небольшая пауза даёт окну стабилизироваться.
+            delay(350)
+            onBiometric()
+        }
     }
     // Тикер нужен и для обратного отсчёта после 5 неудач, и чтобы снять блокировку
     // ровно по времени, без перезапуска экрана.

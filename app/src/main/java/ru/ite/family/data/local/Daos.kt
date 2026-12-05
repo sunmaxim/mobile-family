@@ -60,9 +60,10 @@ interface EventDao {
 
     @Transaction
     @Query(
-        // Отменённые не попадают в «Ближайшие» на «Сегодня»: там нужен чистый список.
-        // В «Активностях» они остаются — там отмена видна в списках.
-        "SELECT * FROM events WHERE deletedAt IS NULL AND status != 'cancelled' " +
+        // Отменённые и выполненные не попадают в «Ближайшие» на «Сегодня»: там нужен
+        // список того, что ещё предстоит. В «Активностях» они остаются видны в списках.
+        "SELECT * FROM events WHERE deletedAt IS NULL " +
+            "AND status NOT IN ('cancelled', 'done') " +
             "AND startsAt >= :from ORDER BY startsAt LIMIT :limit",
     )
     fun observeUpcoming(from: Long, limit: Int): Flow<List<EventWithParticipants>>

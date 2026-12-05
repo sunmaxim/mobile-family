@@ -143,10 +143,13 @@ fun EventRow(
                 Text(
                     text = buildString {
                         if (showDate) {
-                            // «Сб., 5 декабря»: в «Ближайших событиях» день недели важнее
-                            // относительных подписей — по нему планируют неделю.
                             val date = event.startsAt.toLocalDate()
-                            append("${date.weekdayShort()}, ${date.dayMonth()}")
+                            val dateLabel = if (date == LocalDate.now()) {
+                                "Сегодня"
+                            } else {
+                                "${date.weekdayShort()}, ${date.dayMonth()}"
+                            }
+                            append(dateLabel)
                             append(" · ")
                         }
                         append(eventTimeLabel(event))

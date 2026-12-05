@@ -7,6 +7,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -187,8 +189,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     val allEvents: StateFlow<List<EventWithParticipants>> = repo.allEvents
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val upcomingEvents: StateFlow<List<EventWithParticipants>> = repo
-        .upcomingEvents(System.currentTimeMillis(), 8)
+    // «Ближайшие» считаются от текущего момента, а не от момента создания VM:
+    // иначе прошедшее событие продолжает висеть до перезапуска процесса.
+    val upcomingEvents: StateFlow<List<EventWithParticipants>> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(60_000)
+        }
+    }
+        .flatMapLatest { now -> repo.upcomingEvents(now, 8) }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** События на сегодня — для бейджа на нижней навигации. */
