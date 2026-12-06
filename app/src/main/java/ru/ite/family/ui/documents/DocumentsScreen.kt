@@ -62,6 +62,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -137,14 +138,36 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     var nameDialog by remember { mutableStateOf<NameDialogState?>(null) }
     var moveDialog by remember { mutableStateOf<MoveDialogState?>(null) }
     var tagsDialog by remember { mutableStateOf<DocumentWithTags?>(null) }
-    var deleteFolder by remember { mutableStateOf<FolderEntity?>(null) }
-    var deleteDocument by remember { mutableStateOf<DocumentWithTags?>(null) }
-    var folderContents by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var previewImage by remember { mutableStateOf<File?>(null) }
     var pdfFile by remember { mutableStateOf<File?>(null) }
     var emptyTrashConfirm by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    // Удаление сразу в корзину, без лишнего «точно?»: вернуть можно из плашки.
+    val deleteDocumentWithUndo: (DocumentWithTags) -> Unit = { item ->
+        vm.deleteDocument(item.document.id)
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Файл в корзине",
+                actionLabel = "Вернуть",
+                withDismissAction = true,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) vm.restoreDocument(item.document.id)
+        }
+    }
+    val deleteFolderWithUndo: (FolderEntity) -> Unit = { folder ->
+        vm.deleteFolder(folder.id)
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Папка в корзине",
+                actionLabel = "Вернуть",
+                withDismissAction = true,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) vm.restoreFolder(folder.id)
+        }
+    }
     // Лупа сразу ставит курсор в поле и открывает клавиатуру: иначе надо ещё раз
     // тапнуть по строке поиска, а палец уже ушёл искать поле.
     val searchFocus = remember { FocusRequester() }
@@ -399,7 +422,7 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                                 )
                             },
                             onTags = { tagsDialog = item },
-                            onDelete = { deleteDocument = item },
+                            onDelete = { deleteDocumentWithUndo(item) },
                         )
                     }
                 }
@@ -432,11 +455,7 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                                 onPick = { vm.moveFolder(folder.id, it) },
                             )
                         },
-                        onDelete = {
-                            deleteFolder = folder
-                            folderContents = null
-                            vm.folderContentsCount(folder.id) { f, d -> folderContents = f to d }
-                        },
+                        onDelete = { deleteFolderWithUndo(folder) },
                     )
                 }
                 items(documents, key = { "document-${it.document.id}" }) { item ->
@@ -458,7 +477,7 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                             )
                         },
                         onTags = { tagsDialog = item },
-                        onDelete = { deleteDocument = item },
+                        onDelete = { deleteDocumentWithUndo(item) },
                     )
                 }
             }
@@ -499,68 +518,6 @@ fun DocumentsScreen(vm: FamilyViewModel) {
             onConfirm = { selected ->
                 vm.setDocumentTags(item.document.id, selected)
                 tagsDialog = null
-            },
-        )
-    }
-
-    deleteFolder?.let { folder ->
-        val contents = folderContents
-        AlertDialog(
-            onDismissRequest = { deleteFolder = null },
-            title = { Text("Удалить папку?") },
-            text = {
-                Text(
-                    buildString {
-                        append("«${folder.name}» будет перемещена в корзину.")
-                        if (contents != null && (contents.first > 0 || contents.second > 0)) {
-                            append("\nВнутри: папок — ${contents.first}, файлов — ${contents.second}.")
-                        }
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val id = folder.id
-                    vm.deleteFolder(id)
-                    deleteFolder = null
-                    scope.launch {
-                        val result = snackbarHostState.showSnackbar(
-                            message = "Папка в корзине",
-                            actionLabel = "Вернуть",
-                            withDismissAction = true,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) vm.restoreFolder(id)
-                    }
-                }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteFolder = null }) { Text("Отмена") }
-            },
-        )
-    }
-
-    deleteDocument?.let { item ->
-        AlertDialog(
-            onDismissRequest = { deleteDocument = null },
-            title = { Text("Удалить файл?") },
-            text = { Text("«${item.document.name}» будет перемещён в корзину на 30 дней.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val id = item.document.id
-                    vm.deleteDocument(id)
-                    deleteDocument = null
-                    scope.launch {
-                        val result = snackbarHostState.showSnackbar(
-                            message = "Файл в корзине",
-                            actionLabel = "Вернуть",
-                            withDismissAction = true,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) vm.restoreDocument(id)
-                    }
-                }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteDocument = null }) { Text("Отмена") }
             },
         )
     }

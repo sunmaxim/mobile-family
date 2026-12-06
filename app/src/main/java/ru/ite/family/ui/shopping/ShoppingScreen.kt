@@ -25,6 +25,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -90,6 +91,7 @@ fun ShoppingScreen(
                 message = "Список в архиве",
                 actionLabel = "Вернуть",
                 withDismissAction = true,
+                duration = SnackbarDuration.Short,
             )
             if (result == SnackbarResult.ActionPerformed) vm.archiveCard(id, false)
         }
@@ -101,6 +103,7 @@ fun ShoppingScreen(
                 message = "Список возвращён",
                 actionLabel = "В архив",
                 withDismissAction = true,
+                duration = SnackbarDuration.Short,
             )
             if (result == SnackbarResult.ActionPerformed) vm.archiveCard(id, true)
         }
