@@ -213,8 +213,14 @@ class MainActivity : FragmentActivity() {
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
             BiometricManager.BIOMETRIC_SUCCESS
 
+    /** Один системный диалог за раз: повторный вызов из ON_RESUME его не дублирует. */
+    private var biometricInFlight = false
+
     private fun promptBiometric(onSuccess: () -> Unit) {
+        if (biometricInFlight) return
         if (!canUseBiometrics()) return
+        biometricInFlight = true
+        val logs = (application as FamilyApp).container.clientLogs
         runCatching {
             val prompt = BiometricPrompt(
                 this,
@@ -223,8 +229,26 @@ class MainActivity : FragmentActivity() {
                     override fun onAuthenticationSucceeded(
                         result: BiometricPrompt.AuthenticationResult,
                     ) {
+                        biometricInFlight = false
                         onSuccess()
                     }
+
+                    override fun onAuthenticationError(
+                        errorCode: Int,
+                        errString: CharSequence,
+                    ) {
+                        biometricInFlight = false
+                        // Диалог мог не появиться, если окно ещё не получило фокус
+                        // после разблокировки телефона. Код и текст — в клиентские логи,
+                        // чтобы поймать «промах» на телефоне жены.
+                        logs.error(
+                            tag = "biometric",
+                            message = "BiometricPrompt error $errorCode: $errString",
+                        )
+                    }
+
+                    // onAuthenticationFailed (палец не распознан) не логируем:
+                    // диалог остаётся открытым, это обычный повтор.
                 },
             )
             val info = BiometricPrompt.PromptInfo.Builder()
@@ -234,10 +258,14 @@ class MainActivity : FragmentActivity() {
                 .setSubtitle("Отпечаток пальца или PIN")
                 .setNegativeButtonText("Ввести PIN")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                // После распознавания лица не просим ещё раз нажать «Подтвердить»:
+                // лишний шаг выглядел как «палец не сработал».
+                .setConfirmationRequired(false)
                 .build()
             prompt.authenticate(info)
         }.onFailure { error ->
-            (application as FamilyApp).container.clientLogs.error(
+            biometricInFlight = false
+            logs.error(
                 tag = "biometric",
                 message = "Не удалось показать запрос отпечатка",
                 throwable = error,

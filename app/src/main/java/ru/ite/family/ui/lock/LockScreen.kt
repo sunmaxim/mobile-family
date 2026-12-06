@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,12 +66,17 @@ fun LockScreen(
     val blocked = blockedUntil() > now
     val blockedSeconds = ((blockedUntil() - now) / 1000).coerceAtLeast(0)
 
+    val view = LocalView.current
     LaunchedEffect(biometricAvailable) {
         if (biometricAvailable) {
-            // Сразу после пробуждения (особенно по таймеру экрана) Activity может быть
-            // ещё не готова показать системный диалог — тогда BiometricPrompt молча не
-            // появляется. Небольшая пауза даёт окну стабилизироваться.
-            delay(350)
+            // После разблокировки телефона окно получает фокус не мгновенно.
+            // BiometricPrompt, вызванный раньше, молча отменяется (на телефоне это
+            // выглядело как «вдруг просит PIN»). Ждём фокус, но не дольше 5 секунд.
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!view.hasWindowFocus() && System.currentTimeMillis() < deadline) {
+                delay(100)
+            }
+            delay(120)
             onBiometric()
         }
     }

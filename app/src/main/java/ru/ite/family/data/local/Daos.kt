@@ -62,11 +62,18 @@ interface EventDao {
     @Query(
         // Отменённые и выполненные не попадают в «Ближайшие» на «Сегодня»: там нужен
         // список того, что ещё предстоит. В «Активностях» они остаются видны в списках.
+        // Событие «весь день» началось в 00:00 — весь день считаем его предстоящим,
+        // иначе сегодняшняя ночёвка (и любой all-day сегодня) с экрана пропадает.
         "SELECT * FROM events WHERE deletedAt IS NULL " +
             "AND status NOT IN ('cancelled', 'done') " +
-            "AND startsAt >= :from ORDER BY startsAt LIMIT :limit",
+            "AND (startsAt >= :from OR (allDay = 1 AND startsAt >= :dayStart)) " +
+            "ORDER BY startsAt LIMIT :limit",
     )
-    fun observeUpcoming(from: Long, limit: Int): Flow<List<EventWithParticipants>>
+    fun observeUpcoming(
+        from: Long,
+        dayStart: Long,
+        limit: Int,
+    ): Flow<List<EventWithParticipants>>
 
     /** Все живые события — для поиска по всей базе, а не только в открытом месяце. */
     @Transaction

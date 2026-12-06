@@ -9,6 +9,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -31,6 +35,7 @@ internal fun SwipeEventRow(
     showDate: Boolean = false,
     onOpenAttachment: (EventAttachmentEntity) -> Unit = {},
 ) {
+    var detailsOpen by remember(item.event.id) { mutableStateOf(false) }
     SwipeActionRow(
         swipeLeftLabel = "Состоялось",
         swipeLeftIcon = Icons.Default.Check,
@@ -57,7 +62,22 @@ internal fun SwipeEventRow(
                 showDate = showDate,
                 onOpenAttachment = onOpenAttachment,
                 onClick = onOpen,
+                onLongClick = { detailsOpen = true },
             )
         }
+    }
+    if (detailsOpen) {
+        EventDetailsDialog(
+            event = item.event,
+            category = category,
+            participants = item.participants,
+            attachments = attachments,
+            onOpenAttachment = onOpenAttachment,
+            onEdit = {
+                detailsOpen = false
+                onOpen()
+            },
+            onDismiss = { detailsOpen = false },
+        )
     }
 }

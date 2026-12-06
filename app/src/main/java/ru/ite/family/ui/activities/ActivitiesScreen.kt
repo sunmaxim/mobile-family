@@ -106,6 +106,7 @@ import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.ScheduleField
 import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.components.CategoryIcon
+import ru.ite.family.ui.components.DurationWheelDialog
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.openFile
@@ -116,6 +117,7 @@ import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.SectionHeader
 import ru.ite.family.util.asTimeLabel
+import ru.ite.family.util.durationLabel
 import ru.ite.family.util.dayMonth
 import ru.ite.family.util.dayMonthYear
 import ru.ite.family.util.fullRelativeLabel
@@ -704,6 +706,7 @@ internal fun EventEditorDialog(
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showDurationPicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showSeriesChoice by remember { mutableStateOf(false) }
     // Новое событие: курсор сразу в «Название», клавиатура открыта.
@@ -903,30 +906,30 @@ internal fun EventEditorDialog(
                 }
                 if (!allDay) {
                     item {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf(9, 10, 12, 15, 18, 20).forEach { presetHour ->
-                                FilterChip(
-                                    colors = familyFilterChipColors(),
-                                    selected = hour == presetHour && minute == 0,
-                                    enabled = !locked,
-                                    onClick = {
-                                        hour = presetHour
-                                        minute = 0
-                                    },
-                                    label = { Text("%02d:00".format(presetHour)) },
-                                )
-                            }
-                        }
-                    }
-                    item {
                         Text("Длительность", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            // «Другое» — первым: туда идут, когда пресета не хватает.
+                            FilterChip(
+                                colors = familyFilterChipColors(),
+                                selected = customDuration,
+                                enabled = !locked,
+                                onClick = { showDurationPicker = true },
+                                label = {
+                                    Text(
+                                        if (customDuration) {
+                                            duration.toIntOrNull()
+                                                ?.takeIf { it > 0 }
+                                                ?.durationLabel()
+                                                ?: "Другое"
+                                        } else {
+                                            "Другое"
+                                        },
+                                    )
+                                },
+                            )
                             val presets = listOf(
                                 30 to "30 мин",
                                 60 to "1 ч",
@@ -946,27 +949,9 @@ internal fun EventEditorDialog(
                                     label = { Text(label) },
                                 )
                             }
-                            FilterChip(
-                                colors = familyFilterChipColors(),
-                                selected = customDuration,
-                                enabled = !locked,
-                                onClick = { customDuration = true },
-                                label = { Text("Другое") },
-                            )
                         }
                     }
-                    if (customDuration) {
-                        item {
-                            FamilyTextField(
-                                value = duration,
-                                onValueChange = { value -> duration = value.filter { it.isDigit() }.take(4) },
-                                label = { Text("Минут") },
-                                modifier = Modifier.width(140.dp),
-                                singleLine = true,
-                                enabled = !locked,
-                            )
-                        }
-                    }
+
                 }
                 item {
                     Text("Повтор", style = MaterialTheme.typography.labelLarge)
@@ -1272,6 +1257,18 @@ internal fun EventEditorDialog(
                 hour = h
                 minute = m
                 showTimePicker = false
+            },
+        )
+    }
+
+    if (showDurationPicker) {
+        DurationWheelDialog(
+            initialMinutes = duration.toIntOrNull() ?: 60,
+            onDismiss = { showDurationPicker = false },
+            onConfirm = { minutes ->
+                duration = minutes.coerceAtLeast(5).toString()
+                customDuration = true
+                showDurationPicker = false
             },
         )
     }

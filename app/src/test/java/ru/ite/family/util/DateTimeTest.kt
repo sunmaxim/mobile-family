@@ -21,4 +21,12 @@ class DateTimeTest {
     fun farDateDoesNotRepeatMonthAndDay() {
         assertEquals("5 декабря 2026", today.plusDays(2).fullRelativeLabel(today))
     }
+
+    @Test
+    fun durationReadsInHours() {
+        assertEquals("45 мин", 45.durationLabel())
+        assertEquals("1 ч", 60.durationLabel())
+        assertEquals("1 ч 30 мин", 90.durationLabel())
+        assertEquals("9 ч", 540.durationLabel())
+    }
 }

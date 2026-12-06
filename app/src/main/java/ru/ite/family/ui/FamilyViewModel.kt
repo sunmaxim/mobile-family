@@ -197,7 +197,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             delay(60_000)
         }
     }
-        .flatMapLatest { now -> repo.upcomingEvents(now, 8) }
+        .flatMapLatest { now ->
+            val dayStart = java.time.Instant.ofEpochMilli(now)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toLocalDate()
+                .atStartOfDay(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            repo.upcomingEvents(now, dayStart, 8)
+        }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** События на сегодня — для бейджа на нижней навигации. */

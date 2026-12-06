@@ -68,3 +68,12 @@ fun LocalDate.fullRelativeLabel(today: LocalDate = LocalDate.now()): String {
 }
 
 fun Int.asTimeLabel(): String = "%02d:%02d".format(this / 60, this % 60)
+
+/** Минуты по-человечески: 540 → «9 ч», 90 → «1 ч 30 мин», 45 → «45 мин». */
+fun Int.durationLabel(): String {
+    val minutes = coerceAtLeast(0)
+    if (minutes < 60) return "$minutes мин"
+    val hours = minutes / 60
+    val rest = minutes % 60
+    return if (rest == 0) "$hours ч" else "$hours ч $rest мин"
+}

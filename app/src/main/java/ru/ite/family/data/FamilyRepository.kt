@@ -59,8 +59,11 @@ class FamilyRepository(private val db: FamilyDatabase) {
 
     suspend fun setAttachmentPath(id: String, path: String?) = attachmentDao.setLocalPath(id, path)
 
-    fun upcomingEvents(from: Long, limit: Int = 5): Flow<List<EventWithParticipants>> =
-        eventDao.observeUpcoming(from, limit)
+    fun upcomingEvents(
+        from: Long,
+        dayStart: Long,
+        limit: Int = 5,
+    ): Flow<List<EventWithParticipants>> = eventDao.observeUpcoming(from, dayStart, limit)
 
     val folders: Flow<List<FolderEntity>> = documentDao.observeFolders()
     val trashFolders: Flow<List<FolderEntity>> = documentDao.observeTrashFolders()
@@ -267,7 +270,7 @@ class FamilyRepository(private val db: FamilyDatabase) {
             Triple("Бассейн", "🏊", 0xFF3F8FE0L),
             Triple("Театр", "🎭", 0xFFB05CD6L),
             Triple("Кружок", "🎨", 0xFFE0A03FL),
-            Triple("Билеты", "🎟️", 0xFF3FAF7CL),
+            Triple("Собачки", "🐶", 0xFFB57A4BL),
             Triple("Другое", "📌", 0xFF8A8F98L),
         )
         categoryDao.upsertAll(
