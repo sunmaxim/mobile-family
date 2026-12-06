@@ -71,6 +71,7 @@ import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.familyFilterChipColors
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.MemberAvatar
+import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.TaskRow
 import ru.ite.family.ui.components.taskIsOverdue
 import ru.ite.family.util.relativeDayLabel
@@ -130,10 +131,15 @@ fun TasksScreen(
             }
         },
     ) { padding ->
+        SyncRefreshBox(
+            vm = vm,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -209,6 +215,7 @@ fun TasksScreen(
                 }
             }
             item { Spacer(Modifier.height(72.dp)) }
+        }
         }
     }
 

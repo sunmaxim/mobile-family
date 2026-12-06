@@ -122,9 +122,38 @@ data class ServerConflict(
 )
 
 @Serializable
+data class RejectedChange(
+    val entity: String,
+    @SerialName("entity_id") val entityId: String,
+    val reason: String = "",
+)
+
+@Serializable
+data class ClientLogDto(
+    val level: String,
+    val tag: String,
+    val message: String,
+    val stacktrace: String? = null,
+    val context: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class ClientLogsRequest(
+    val logs: List<ClientLogDto>,
+)
+
+@Serializable
+data class ClientLogsResponse(
+    val accepted: Int = 0,
+    val rejected: Int = 0,
+)
+
+@Serializable
 data class PushResponse(
     val applied: List<AppliedChange> = emptyList(),
     val conflicts: List<ServerConflict> = emptyList(),
+    val rejected: List<RejectedChange> = emptyList(),
     val cursor: Long = 0,
 )
 

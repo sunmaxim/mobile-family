@@ -110,6 +110,7 @@ import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.openFile
 import ru.ite.family.ui.components.SwipeEventRow
+import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.ZoomableImageDialog
 import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.MemberAvatar
@@ -249,10 +250,15 @@ fun ActivitiesScreen(
             }
         },
     ) { padding ->
+        SyncRefreshBox(
+            vm = vm,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -474,6 +480,7 @@ fun ActivitiesScreen(
             }
             }
             item { Spacer(Modifier.height(72.dp)) }
+        }
         }
     }
 

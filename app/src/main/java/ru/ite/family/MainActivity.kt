@@ -62,6 +62,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -159,6 +160,9 @@ class MainActivity : FragmentActivity() {
             FamilyTheme(darkTheme = themeMode.isDark(isSystemInDarkTheme())) {
                 val locked by vm.locked.collectAsState()
                 val members by vm.members.collectAsState()
+                // Навигация живёт вне ветки блокировки: после разблокировки
+                // возвращаемся на тот же экран (включая открытую карточку списка).
+                val nav = rememberNavController()
                 if (locked) {
                     val currentId by vm.currentMemberId.collectAsState()
                     val biometricOn by vm.biometricEnabled.collectAsState()
@@ -191,7 +195,7 @@ class MainActivity : FragmentActivity() {
                             joinPeek = joinPeek,
                         )
                     }
-                    else -> FamilyRoot(vm)
+                    else -> FamilyRoot(vm, nav)
                 }
             }
         }
@@ -232,6 +236,12 @@ class MainActivity : FragmentActivity() {
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
                 .build()
             prompt.authenticate(info)
+        }.onFailure { error ->
+            (application as FamilyApp).container.clientLogs.error(
+                tag = "biometric",
+                message = "Не удалось показать запрос отпечатка",
+                throwable = error,
+            )
         }
     }
 }
@@ -244,8 +254,7 @@ private fun LoadingScreen() {
 }
 
 @Composable
-private fun FamilyRoot(vm: FamilyViewModel) {
-    val nav = rememberNavController()
+private fun FamilyRoot(vm: FamilyViewModel, nav: NavHostController) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHost = remember { SnackbarHostState() }
 

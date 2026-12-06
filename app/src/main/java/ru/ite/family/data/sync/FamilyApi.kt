@@ -88,6 +88,18 @@ class FamilyApi(
             json.decodeFromString<PushResponse>(body)
         }
 
+    /** Отправка критичных логов (только ошибки/краши). */
+    suspend fun pushClientLogs(
+        serverUrl: String,
+        token: String,
+        logs: List<ClientLogDto>,
+    ): ClientLogsResponse =
+        post(
+            "$serverUrl/api/v1/client-logs",
+            json.encodeToString(ClientLogsRequest(logs)),
+            token,
+        ) { body -> json.decodeFromString<ClientLogsResponse>(body) }
+
     suspend fun uploadAttachment(
         serverUrl: String,
         token: String,

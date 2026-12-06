@@ -68,6 +68,7 @@ import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.openFile
 import ru.ite.family.ui.components.SectionHeader
 import ru.ite.family.ui.components.SwipeEventRow
+import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.TaskRow
 import ru.ite.family.ui.sync.ConflictsDialog
 import ru.ite.family.util.dayMonthYear
@@ -155,10 +156,15 @@ fun TodayScreen(
             }
         },
     ) { padding ->
+        SyncRefreshBox(
+            vm = vm,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -314,6 +320,7 @@ fun TodayScreen(
                 }
             }
             item { Spacer(Modifier.height(72.dp)) }
+        }
         }
     }
 

@@ -2,6 +2,7 @@ package ru.ite.family
 
 import android.content.Context
 import ru.ite.family.data.FamilyRepository
+import ru.ite.family.data.logs.ClientLogs
 import ru.ite.family.data.security.AppLock
 import ru.ite.family.data.local.FamilyDatabase
 import ru.ite.family.data.sync.FamilyApi
@@ -23,7 +24,8 @@ class AppContainer(context: Context) {
         deviceKey = tokenStore.deviceKey(),
         appVersion = appVersion,
     )
-    val syncManager = SyncManager(FamilyDatabase.get(context), api, tokenStore)
+    val clientLogs = ClientLogs(context)
+    val syncManager = SyncManager(FamilyDatabase.get(context), api, tokenStore, clientLogs)
 
     val appLock = AppLock(context)
 

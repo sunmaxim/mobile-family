@@ -35,6 +35,8 @@ data class SyncResult(
     val pushed: Int = 0,
     val pulled: Int = 0,
     val conflicts: Int = 0,
+    val rejected: Int = 0,
+    val rejectedReason: String? = null,
     val notConnected: Boolean = false,
 )
 
@@ -42,6 +44,7 @@ class SyncManager(
     db: FamilyDatabase,
     private val api: FamilyApi,
     private val tokenStore: TokenStore,
+    private val clientLogs: ru.ite.family.data.logs.ClientLogs,
 ) {
     private val dao = db.syncDao()
     private val attachmentDao = db.eventAttachmentDao()
@@ -146,8 +149,13 @@ class SyncManager(
     private suspend fun syncNowLocked(): SyncResult {
         val token = tokenStore.load() ?: return SyncResult(notConnected = true)
         val state = dao.state() ?: return SyncResult(notConnected = true)
+        // Сначала отдаём накопленные ошибки (в т.ч. краш с прошлого запуска):
+        // даже если следующий push упадёт, логи уже ушли.
+        runCatching { uploadClientLogsLocked() }
         var pushed = 0
         var conflictCount = 0
+        var rejectedCount = 0
+        var rejectedReason: String? = null
         // Удаление с устаревшей ревизией не должно требовать ручного разбора:
         // один раз повторяем его с актуальной ревизией сервера.
         val retriedDeletes = mutableSetOf<String>()
@@ -159,6 +167,10 @@ class SyncManager(
             response.applied.forEach { applied ->
                 ack(applied.entity, applied.entityId, applied.revision)
                 pushed++
+            }
+            if (response.rejected.isNotEmpty()) {
+                rejectedCount += response.rejected.size
+                rejectedReason = response.rejected.firstOrNull()?.reason
             }
             response.conflicts.forEach { conflict ->
                 val local = changes.firstOrNull {
@@ -180,11 +192,19 @@ class SyncManager(
         val pulled = pullAll()
         uploadPendingAttachmentsLocked()
         uploadPendingDocumentsLocked()
+        // Логи не должны влиять на основной синк: не отправились — попробуем позже.
+        runCatching { uploadClientLogsLocked() }
         val current = dao.state() ?: state
         dao.saveState(
             current.copy(lastSyncAt = System.currentTimeMillis(), lastError = null),
         )
-        return SyncResult(pushed = pushed, pulled = pulled, conflicts = conflictCount)
+        return SyncResult(
+            pushed = pushed,
+            pulled = pulled,
+            conflicts = conflictCount,
+            rejected = rejectedCount,
+            rejectedReason = rejectedReason,
+        )
     }
 
     suspend fun resolveConflict(id: String, useMine: Boolean) = mutex.withLock {
@@ -254,6 +274,28 @@ class SyncManager(
                 attachmentDao.markUploaded(attachment.id, 0)
             }
         }
+    }
+
+    private suspend fun uploadClientLogsLocked() {
+        val token = tokenStore.load() ?: return
+        val state = dao.state() ?: return
+        val entries = clientLogs.pending(50)
+        if (entries.isEmpty()) return
+        val response = api.pushClientLogs(
+            serverUrl = state.serverUrl,
+            token = token,
+            logs = entries.map { entry ->
+                ru.ite.family.data.sync.ClientLogDto(
+                    level = entry.level,
+                    tag = entry.tag,
+                    message = entry.message,
+                    stacktrace = entry.stacktrace,
+                    context = entry.context,
+                    createdAt = java.time.Instant.ofEpochMilli(entry.createdAt).toString(),
+                )
+            },
+        )
+        if (response.accepted > 0) clientLogs.ack(entries.size)
     }
 
     private suspend fun uploadPendingDocumentsLocked() {

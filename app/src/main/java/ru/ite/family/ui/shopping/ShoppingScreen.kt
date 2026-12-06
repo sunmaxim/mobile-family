@@ -25,6 +25,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.TextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -35,7 +38,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +60,7 @@ import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
+import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.util.dayMonthYear
 import ru.ite.family.util.toLocalDate
 
@@ -73,8 +79,32 @@ fun ShoppingScreen(
     var showArchive by remember { mutableStateOf(false) }
     var renameCard by remember { mutableStateOf<ShoppingCardWithItems?>(null) }
     var deleteCard by remember { mutableStateOf<ShoppingCardWithItems?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     // Архив открывается кнопкой; если в нём пусто, показываем активные.
     val archiveView = showArchive && archived.isNotEmpty()
+    val archiveWithUndo: (String) -> Unit = { id ->
+        vm.archiveCard(id, true)
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Список в архиве",
+                actionLabel = "Вернуть",
+                withDismissAction = true,
+            )
+            if (result == SnackbarResult.ActionPerformed) vm.archiveCard(id, false)
+        }
+    }
+    val restoreWithUndo: (String) -> Unit = { id ->
+        vm.archiveCard(id, false)
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Список возвращён",
+                actionLabel = "В архив",
+                withDismissAction = true,
+            )
+            if (result == SnackbarResult.ActionPerformed) vm.archiveCard(id, true)
+        }
+    }
 
     LaunchedEffect(startCreate) {
         if (startCreate) {
@@ -84,16 +114,22 @@ fun ShoppingScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             FloatingActionButton(onClick = { showCreate = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Новый список")
             }
         },
     ) { padding ->
+        SyncRefreshBox(
+            vm = vm,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -119,8 +155,8 @@ fun ShoppingScreen(
                     ShoppingCardRow(
                         card = card,
                         onClick = { onOpenCard(card.card.id) },
-                        onArchive = { vm.archiveCard(card.card.id, true) },
-                        onRestore = { vm.archiveCard(card.card.id, false) },
+                        onArchive = { archiveWithUndo(card.card.id) },
+                        onRestore = { restoreWithUndo(card.card.id) },
                         onRename = { renameCard = card },
                         onDelete = { deleteCard = card },
                     )
@@ -133,8 +169,8 @@ fun ShoppingScreen(
                         ShoppingCardRow(
                             card = card,
                             onClick = { onOpenCard(card.card.id) },
-                            onArchive = { vm.archiveCard(card.card.id, true) },
-                            onRestore = { vm.archiveCard(card.card.id, false) },
+                            onArchive = { archiveWithUndo(card.card.id) },
+                            onRestore = { restoreWithUndo(card.card.id) },
                             onRename = { renameCard = card },
                             onDelete = { deleteCard = card },
                         )
@@ -142,6 +178,7 @@ fun ShoppingScreen(
                 }
             }
             item { Spacer(Modifier.height(72.dp)) }
+        }
         }
     }
 
@@ -265,20 +302,41 @@ private fun CreateCardDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
             )
         },
         text = {
-            FamilyTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Название") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focus),
-            )
+            Column {
+                FamilyTextField(
+                    value = title,
+                    onValueChange = { value ->
+                        val text = value.text.take(MAX_CARD_TITLE)
+                        title = if (text == value.text) {
+                            value
+                        } else {
+                            TextFieldValue(text, TextRange(text.length))
+                        }
+                    },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus),
+                )
+                if (title.text.length > MAX_CARD_TITLE - 40) {
+                    Text(
+                        "${title.text.length}/$MAX_CARD_TITLE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (title.text.length >= MAX_CARD_TITLE) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                    )
+                }
+            }
         },
         confirmButton = {
             TextButton(
                 enabled = title.text.isNotBlank(),
-                onClick = { onCreate(title.text.trim()) },
+                onClick = { onCreate(title.text.trim().take(MAX_CARD_TITLE)) },
             ) { Text("Создать") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
@@ -313,22 +371,45 @@ fun RenameCardDialog(
             )
         },
         text = {
-            FamilyTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text(label) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focus),
-            )
+            Column {
+                FamilyTextField(
+                    value = title,
+                    onValueChange = { value ->
+                        val text = value.text.take(MAX_CARD_TITLE)
+                        title = if (text == value.text) {
+                            value
+                        } else {
+                            TextFieldValue(text, TextRange(text.length))
+                        }
+                    },
+                    label = { Text(label) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focus),
+                )
+                if (title.text.length > MAX_CARD_TITLE - 40) {
+                    Text(
+                        "${title.text.length}/$MAX_CARD_TITLE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (title.text.length >= MAX_CARD_TITLE) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                    )
+                }
+            }
         },
         confirmButton = {
             TextButton(
                 enabled = title.text.isNotBlank(),
-                onClick = { onRename(title.text.trim()) },
+                onClick = { onRename(title.text.trim().take(MAX_CARD_TITLE)) },
             ) { Text("Сохранить") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
 }
+
+private const val MAX_CARD_TITLE = 300

@@ -25,7 +25,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,10 +68,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ru.ite.family.data.local.ShoppingItemEntity
 import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.SwipeActionRow
+import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 
@@ -97,9 +102,32 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
     }
     var editingId by remember { mutableStateOf<String?>(null) }
     var editingValue by remember { mutableStateOf(TextFieldValue("")) }
+    // Перед открытием правки другой строки явно сохраняем текущую: иначе
+    // порядок «потеря фокуса → клик по новой строке» переносит текст.
+    val startEdit: (ShoppingItemEntity) -> Unit = { target ->
+        editingId?.takeIf { it != target.id }?.let { active ->
+            val text = editingValue.text.trim()
+            if (text.isNotEmpty()) vm.renameItem(active, text.take(MAX_ITEM_TITLE))
+        }
+        val text = target.title.take(MAX_ITEM_TITLE)
+        editingId = target.id
+        editingValue = TextFieldValue(text, TextRange(text.length))
+    }
 
     val items = card?.liveItems.orEmpty()
         .sortedWith(compareBy({ it.checked }, { if (it.checked) -(it.checkedAt ?: 0L) else it.position.toLong() }))
+    val listState = rememberLazyListState()
+    // После добавления пункта прокручиваем к нему: в полном списке он иначе
+    // оказывается под клавиатурой и выглядит как «не добавился».
+    var scrollTarget by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(items, scrollTarget) {
+        val target = scrollTarget ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.title == target }
+        if (index >= 0) {
+            listState.animateScrollToItem(index)
+            scrollTarget = null
+        }
+    }
 
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -116,11 +144,35 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                 },
                 actions = {
                     if (card?.card?.status == "active") {
-                        IconButton(onClick = { vm.archiveCard(cardId, true) }) {
+                        IconButton(onClick = {
+                            vm.archiveCard(cardId, true)
+                            scope.launch {
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Список в архиве",
+                                    actionLabel = "Вернуть",
+                                    withDismissAction = true,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    vm.archiveCard(cardId, false)
+                                }
+                            }
+                        }) {
                             Icon(Icons.Default.Archive, contentDescription = "В архив")
                         }
                     } else {
-                        IconButton(onClick = { vm.archiveCard(cardId, false) }) {
+                        IconButton(onClick = {
+                            vm.archiveCard(cardId, false)
+                            scope.launch {
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Список возвращён",
+                                    actionLabel = "В архив",
+                                    withDismissAction = true,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    vm.archiveCard(cardId, true)
+                                }
+                            }
+                        }) {
                             Icon(Icons.Default.Unarchive, contentDescription = "Вернуть")
                         }
                     }
@@ -147,19 +199,37 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FamilyTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = { Text("Добавить пункт") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
+                Column(Modifier.weight(1f)) {
+                    FamilyTextField(
+                        value = input,
+                        onValueChange = { input = it.take(MAX_ITEM_TITLE) },
+                        placeholder = { Text("Добавить пункт") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    if (input.length > MAX_ITEM_TITLE - 40) {
+                        Text(
+                            "${input.length}/$MAX_ITEM_TITLE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (input.length >= MAX_ITEM_TITLE) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(start = 12.dp, top = 2.dp),
+                        )
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
                 IconButton(
                     enabled = input.isNotBlank(),
                     onClick = {
-                        vm.addItem(cardId, input)
-                        input = ""
+                        val title = input.trim()
+                        if (title.isNotEmpty()) {
+                            vm.addItem(cardId, title)
+                            scrollTarget = title
+                            input = ""
+                        }
                     },
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Добавить")
@@ -167,12 +237,18 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
             }
         },
     ) { padding ->
-        LazyColumn(
+        SyncRefreshBox(
+            vm = vm,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(padding),
+        ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
                 .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             if (card?.card?.status == "archived") {
                 item {
@@ -187,7 +263,15 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
             if (items.isEmpty()) {
                 item { EmptyHint("Список пуст. Добавьте первый пункт.") }
             } else {
-                items(items, key = { it.id }) { item ->
+                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                    Column {
+                    if (index > 0) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
                     SwipeActionRow(
                         swipeLeftLabel = if (item.checked) "Вернуть" else "Куплено",
                         swipeLeftIcon = Icons.Default.Check,
@@ -213,7 +297,10 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                             var wasFocused by remember(item.id) { mutableStateOf(false) }
                             val commit = {
                                 if (editingId == item.id) {
-                                    vm.renameItem(item.id, editingValue.text)
+                                    vm.renameItem(
+                                        item.id,
+                                        editingValue.text.trim().take(MAX_ITEM_TITLE),
+                                    )
                                     editingId = null
                                 }
                             }
@@ -221,7 +308,18 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                             LaunchedEffect(item.id, editingId) { focus.requestFocus() }
                             BasicTextField(
                                 value = editingValue,
-                                onValueChange = { editingValue = it },
+                                onValueChange = { value ->
+                                    // Старое поле может прислать событие уже после
+                                    // переключения на соседнюю строку — игнорируем.
+                                    if (editingId == item.id) {
+                                        val clamped = value.text.take(MAX_ITEM_TITLE)
+                                        editingValue = if (clamped == value.text) {
+                                            value
+                                        } else {
+                                            TextFieldValue(clamped, TextRange(clamped.length))
+                                        }
+                                    }
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .focusRequester(focus)
@@ -234,6 +332,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                                     },
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    lineHeight = 20.sp,
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 singleLine = true,
@@ -248,14 +347,8 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                                 text = item.title,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clickable {
-                                        editingId = item.id
-                                        editingValue = TextFieldValue(
-                                            text = item.title,
-                                            selection = TextRange(item.title.length),
-                                        )
-                                    },
-                                style = MaterialTheme.typography.bodyLarge,
+                                    .clickable { startEdit(item) },
+                                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp),
                                 textDecoration = if (item.checked) TextDecoration.LineThrough else null,
                                 color = if (item.checked) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -275,9 +368,11 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                         }
                     }
                     }
+                    }
                 }
             }
             item { Spacer(Modifier.height(8.dp)) }
+        }
         }
     }
 
@@ -304,3 +399,5 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
         )
     }
 }
+
+private const val MAX_ITEM_TITLE = 300

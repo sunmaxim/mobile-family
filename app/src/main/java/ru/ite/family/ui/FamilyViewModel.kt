@@ -425,12 +425,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 rebindIfPending()
                 _syncMessage.value = when {
                     result.conflicts > 0 -> "Есть конфликты: ${result.conflicts}"
+                    result.rejected > 0 ->
+                        "Не синхронизировано: ${result.rejectedReason ?: result.rejected}"
                     else -> "Синхронизировано"
                 }
             } catch (error: Exception) {
                 // Синк не прошёл: сервер не ответил — индикатор сразу красный,
                 // иначе рядом со «Синхронизировано» висит старая ошибка.
                 container.setServerOnline(false)
+                container.clientLogs.error("sync", "Синхронизация не прошла", error, "syncNow")
                 _syncMessage.value = syncErrorMessage(error)
             } finally {
                 _syncing.value = false
