@@ -84,8 +84,10 @@ fun LockScreen(
             ) {
                 delay(100)
             }
-            delay(120)
-            onBiometric()
+            // keyguard снимается с анимацией: если запросить отпечаток сразу, система
+            // может отменить диалог (ERROR_CANCELED), и человек видит PIN.
+            delay(700)
+            if (keyguard?.isKeyguardLocked != true) onBiometric()
         }
     }
     // Тикер нужен и для обратного отсчёта после 5 неудач, и чтобы снять блокировку

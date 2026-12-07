@@ -240,6 +240,9 @@ class MainActivity : FragmentActivity() {
         keyguardWaits = 0
         biometricInFlight = true
         val startedAt = System.currentTimeMillis()
+        // Палец прикладывали, но не распознали: отмена после этого — уже выбор
+        // человека (назад/«Ввести PIN»), повторно диалог не навязываем.
+        var sawFailure = false
         runCatching {
             val prompt = BiometricPrompt(
                 this,
@@ -258,22 +261,28 @@ class MainActivity : FragmentActivity() {
                         errString: CharSequence,
                     ) {
                         biometricInFlight = false
-                        // Код и текст — в клиентские логи, чтобы ловить «промах»
-                        // на телефоне жены.
+                        // Контекст помогает отличить системную отмену от действия
+                        // человека: сколько прожил диалог, был ли keyguard и фокус.
+                        val elapsed = System.currentTimeMillis() - startedAt
                         logs.error(
                             tag = "biometric",
                             message = "BiometricPrompt error $errorCode: $errString",
+                            context = "elapsed=${elapsed}ms, keyguard=" +
+                                "${getSystemService(KeyguardManager::class.java)?.isKeyguardLocked}, " +
+                                "focus=${window.decorView.hasWindowFocus()}, " +
+                                "state=${lifecycle.currentState}, retry=$canceledRetries",
                         )
-                        val canceledFast =
-                            errorCode == BiometricPrompt.ERROR_CANCELED &&
-                                System.currentTimeMillis() - startedAt < 1_200
-                        if (canceledFast && canceledRetries < 2) {
-                            // Диалог закрыла система, а не человек: обычно это ещё
-                            // не отпустивший keyguard после разблокировки телефона.
+                        if (errorCode == BiometricPrompt.ERROR_CANCELED &&
+                            !sawFailure &&
+                            canceledRetries < 2
+                        ) {
+                            // Отмену по кнопке «Ввести PIN» система даёт кодом 13;
+                            // код 10 — это отмена системой (keyguard/анимация/экран).
+                            // Перезапускаем диалог, чтобы человек не оставался с PIN.
                             canceledRetries++
                             window.decorView.postDelayed(
                                 { promptBiometric(onSuccess) },
-                                500,
+                                700L * canceledRetries,
                             )
                         } else if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
                             // Человек сам выбрал «Ввести PIN» — больше не навязываемся.
@@ -281,8 +290,9 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    // onAuthenticationFailed (палец не распознан) не логируем:
-                    // диалог остаётся открытым, это обычный повтор.
+                    override fun onAuthenticationFailed() {
+                        sawFailure = true
+                    }
                 },
             )
             val info = BiometricPrompt.PromptInfo.Builder()
