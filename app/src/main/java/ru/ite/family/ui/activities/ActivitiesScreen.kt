@@ -685,6 +685,8 @@ internal fun EventEditorDialog(
         mutableStateOf(
             when {
                 (event?.repeatMonthlyDay ?: 0) > 0 -> "monthly"
+                // Ежедневно — это еженедельно по всем семи дням (маска 0b1111111).
+                (event?.repeatWeekdays ?: 0) == ALL_WEEKDAYS -> "daily"
                 (event?.repeatWeekdays ?: 0) != 0 -> "weekly"
                 seriesHint != null -> "weekly"
                 else -> "none"
@@ -737,8 +739,12 @@ internal fun EventEditorDialog(
             note = note.trim(),
             status = event?.status ?: "planned",
             seriesId = if (detachFromSeries) null else event?.seriesId,
-            repeatWeekdays = if (!detachFromSeries && repeatType == "weekly") {
-                weekdaysToMask(weekdays)
+            repeatWeekdays = if (!detachFromSeries) {
+                when (repeatType) {
+                    "daily" -> ALL_WEEKDAYS
+                    "weekly" -> weekdaysToMask(weekdays)
+                    else -> 0
+                }
             } else {
                 0
             },
@@ -961,6 +967,7 @@ internal fun EventEditorDialog(
                     ) {
                         listOf(
                             "none" to "Нет",
+                            "daily" to "Ежедневно",
                             "weekly" to "Еженедельно",
                             "monthly" to "Ежемесячно",
                         ).forEach { (value, label) ->
@@ -1431,6 +1438,9 @@ private fun detectSeriesHint(event: EventEntity, all: List<EventEntity>): Set<In
         .map { it.startsAt.toLocalDateTime().dayOfWeek.value }
         .toSet()
 }
+
+/** Все семь дней: «ежедневно» хранится той же маской, что и еженедельно. */
+private const val ALL_WEEKDAYS = 0b1111111
 
 private fun maskToWeekdays(mask: Int): Set<Int> =
     (1..7).filter { mask and (1 shl (it - 1)) != 0 }.toSet()
