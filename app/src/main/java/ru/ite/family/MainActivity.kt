@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.app.KeyguardManager
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -216,11 +217,29 @@ class MainActivity : FragmentActivity() {
     /** Один системный диалог за раз: повторный вызов из ON_RESUME его не дублирует. */
     private var biometricInFlight = false
 
+    /** Ждём снятия keyguard: до ~3 секунд шагами по 250 мс. */
+    private var keyguardWaits = 0
+
+    /** Сколько раз перезапускали диалог после системной отмены (не по вине пользователя). */
+    private var canceledRetries = 0
+
     private fun promptBiometric(onSuccess: () -> Unit) {
         if (biometricInFlight) return
         if (!canUseBiometrics()) return
-        biometricInFlight = true
         val logs = (application as FamilyApp).container.clientLogs
+        // Пока системный keyguard ещё не снят, Биометрический диалог тут же отменяется
+        // системой (ERROR_CANCELED=10). Ждём снятия блокировки телефона.
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) {
+            if (keyguardWaits < 12) {
+                keyguardWaits++
+                window.decorView.postDelayed({ promptBiometric(onSuccess) }, 250)
+            }
+            return
+        }
+        keyguardWaits = 0
+        biometricInFlight = true
+        val startedAt = System.currentTimeMillis()
         runCatching {
             val prompt = BiometricPrompt(
                 this,
@@ -230,6 +249,7 @@ class MainActivity : FragmentActivity() {
                         result: BiometricPrompt.AuthenticationResult,
                     ) {
                         biometricInFlight = false
+                        canceledRetries = 0
                         onSuccess()
                     }
 
@@ -238,13 +258,27 @@ class MainActivity : FragmentActivity() {
                         errString: CharSequence,
                     ) {
                         biometricInFlight = false
-                        // Диалог мог не появиться, если окно ещё не получило фокус
-                        // после разблокировки телефона. Код и текст — в клиентские логи,
-                        // чтобы поймать «промах» на телефоне жены.
+                        // Код и текст — в клиентские логи, чтобы ловить «промах»
+                        // на телефоне жены.
                         logs.error(
                             tag = "biometric",
                             message = "BiometricPrompt error $errorCode: $errString",
                         )
+                        val canceledFast =
+                            errorCode == BiometricPrompt.ERROR_CANCELED &&
+                                System.currentTimeMillis() - startedAt < 1_200
+                        if (canceledFast && canceledRetries < 2) {
+                            // Диалог закрыла система, а не человек: обычно это ещё
+                            // не отпустивший keyguard после разблокировки телефона.
+                            canceledRetries++
+                            window.decorView.postDelayed(
+                                { promptBiometric(onSuccess) },
+                                500,
+                            )
+                        } else if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                            // Человек сам выбрал «Ввести PIN» — больше не навязываемся.
+                            canceledRetries = 0
+                        }
                     }
 
                     // onAuthenticationFailed (палец не распознан) не логируем:

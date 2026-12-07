@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,13 +68,20 @@ fun LockScreen(
     val blockedSeconds = ((blockedUntil() - now) / 1000).coerceAtLeast(0)
 
     val view = LocalView.current
+    val context = LocalContext.current
     LaunchedEffect(biometricAvailable) {
         if (biometricAvailable) {
-            // После разблокировки телефона окно получает фокус не мгновенно.
-            // BiometricPrompt, вызванный раньше, молча отменяется (на телефоне это
-            // выглядело как «вдруг просит PIN»). Ждём фокус, но не дольше 5 секунд.
-            val deadline = System.currentTimeMillis() + 5_000
-            while (!view.hasWindowFocus() && System.currentTimeMillis() < deadline) {
+            // После разблокировки телефона окно получает фокус не мгновенно, а пока
+            // системный keyguard не снят, BiometricPrompt тут же отменяется системой
+            // (на телефоне это выглядело как «вдруг просит PIN»). Ждём оба условия.
+            val keyguard = context.getSystemService(
+                android.app.KeyguardManager::class.java,
+            )
+            val deadline = System.currentTimeMillis() + 6_000
+            while (
+                (!view.hasWindowFocus() || keyguard?.isKeyguardLocked == true) &&
+                System.currentTimeMillis() < deadline
+            ) {
                 delay(100)
             }
             delay(120)
