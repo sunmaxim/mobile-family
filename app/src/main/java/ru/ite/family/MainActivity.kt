@@ -122,6 +122,7 @@ class MainActivity : FragmentActivity() {
      */
     private val activityLifecycle = LifecycleEventObserver { _, event ->
         if (event == Lifecycle.Event.ON_RESUME) {
+            lastResumeAt = System.currentTimeMillis()
             (application as FamilyApp).container.onForeground()
         }
     }
@@ -147,6 +148,9 @@ class MainActivity : FragmentActivity() {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         enableEdgeToEdge()
+        // Один экземпляр на Activity и именно в onCreate: при нескольких экземплярах
+        // колбэк получает только последний, а при пересоздании Activity — никто.
+        biometricPrompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), biometricCallback)
         ProcessLifecycleOwner.get().lifecycle.addObserver(processLifecycle)
         lifecycle.addObserver(activityLifecycle)
         ContextCompat.registerReceiver(
@@ -214,105 +218,96 @@ class MainActivity : FragmentActivity() {
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
             BiometricManager.BIOMETRIC_SUCCESS
 
-    /** Один системный диалог за раз: повторный вызов из ON_RESUME его не дублирует. */
+    /** Один системный диалог за раз. */
     private var biometricInFlight = false
 
-    /** Ждём снятия keyguard: до ~3 секунд шагами по 250 мс. */
-    private var keyguardWaits = 0
+    /** Колбэк успеха текущего запроса: prompt один на Activity, обработчик меняется. */
+    private var biometricOnSuccess: (() -> Unit)? = null
 
-    /** Сколько раз перезапускали диалог после системной отмены (не по вине пользователя). */
-    private var canceledRetries = 0
+    /** Когда показали диалог и каким был мир в этот момент — для разбора в логах. */
+    private var biometricStartedAt = 0L
+    private var biometricStartContext = ""
+
+    /** Время последнего ON_RESUME: видно, сколько прошло от возврата до запроса. */
+    private var lastResumeAt = System.currentTimeMillis()
+
+    /**
+     * Диалог создаётся один раз (в `onCreate`): при нескольких экземплярах колбэк
+     * получает только последний, при пересоздании Activity — никто.
+     */
+    private lateinit var biometricPrompt: BiometricPrompt
+
+    private val biometricCallback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            val done = biometricOnSuccess
+            biometricInFlight = false
+            biometricOnSuccess = null
+            done?.invoke()
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            biometricInFlight = false
+            biometricOnSuccess = null
+            val elapsed = System.currentTimeMillis() - biometricStartedAt
+            // 10 — диалог закрыл человек (свайп/назад/кнопка питания), 13 — нажал
+            // «Ввести PIN», 5 — систему перехватила другая аутентификация.
+            // Повторно не навязываемся: по докам после отмены нужен PIN и кнопка
+            // возврата к отпечатку, а повтор сразу после закрытия на части устройств
+            // отменяется сам (b/157783075).
+            clientLogs.error(
+                tag = "biometric",
+                message = "BiometricPrompt error $errorCode: $errString",
+                context = "$biometricStartContext, elapsed=${elapsed}ms",
+            )
+        }
+
+        override fun onAuthenticationFailed() {
+            // Палец не распознан: системный диалог продолжает жить, это не результат.
+        }
+    }
+
+    private val clientLogs by lazy { (application as FamilyApp).container.clientLogs }
+
+    private val promptInfo by lazy {
+        BiometricPrompt.PromptInfo.Builder()
+            // Системный диалог уже показывает имя приложения сверху —
+            // не дублируем его в заголовке.
+            .setTitle("Вход в приложение")
+            .setSubtitle("Отпечаток пальца или PIN")
+            .setNegativeButtonText("Ввести PIN")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            // После распознавания лица не просим ещё раз нажать «Подтвердить»:
+            // лишний шаг выглядел как «палец не сработал».
+            .setConfirmationRequired(false)
+            .build()
+    }
 
     private fun promptBiometric(onSuccess: () -> Unit) {
         if (biometricInFlight) return
         if (!canUseBiometrics()) return
-        val logs = (application as FamilyApp).container.clientLogs
-        // Пока системный keyguard ещё не снят, Биометрический диалог тут же отменяется
-        // системой (ERROR_CANCELED=10). Ждём снятия блокировки телефона.
         val keyguard = getSystemService(KeyguardManager::class.java)
-        if (keyguard?.isKeyguardLocked == true) {
-            if (keyguardWaits < 12) {
-                keyguardWaits++
-                window.decorView.postDelayed({ promptBiometric(onSuccess) }, 250)
-            }
-            return
-        }
-        keyguardWaits = 0
+        // Пока keyguard не снят, система отменяет диалог. Не ждём в цикле: следующий
+        // ON_RESUME перевзведёт запрос (см. LockScreen), а «догоняющий» показ из фона
+        // только плодит отмены.
+        if (keyguard?.isKeyguardLocked != false) return
         biometricInFlight = true
-        val startedAt = System.currentTimeMillis()
-        // Палец прикладывали, но не распознали: отмена после этого — уже выбор
-        // человека (назад/«Ввести PIN»), повторно диалог не навязываем.
-        var sawFailure = false
-        runCatching {
-            val prompt = BiometricPrompt(
-                this,
-                ContextCompat.getMainExecutor(this),
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(
-                        result: BiometricPrompt.AuthenticationResult,
-                    ) {
-                        biometricInFlight = false
-                        canceledRetries = 0
-                        onSuccess()
-                    }
-
-                    override fun onAuthenticationError(
-                        errorCode: Int,
-                        errString: CharSequence,
-                    ) {
-                        biometricInFlight = false
-                        // Контекст помогает отличить системную отмену от действия
-                        // человека: сколько прожил диалог, был ли keyguard и фокус.
-                        val elapsed = System.currentTimeMillis() - startedAt
-                        logs.error(
-                            tag = "biometric",
-                            message = "BiometricPrompt error $errorCode: $errString",
-                            context = "elapsed=${elapsed}ms, keyguard=" +
-                                "${getSystemService(KeyguardManager::class.java)?.isKeyguardLocked}, " +
-                                "focus=${window.decorView.hasWindowFocus()}, " +
-                                "state=${lifecycle.currentState}, retry=$canceledRetries",
-                        )
-                        if (errorCode == BiometricPrompt.ERROR_CANCELED &&
-                            !sawFailure &&
-                            canceledRetries < 2
-                        ) {
-                            // Отмену по кнопке «Ввести PIN» система даёт кодом 13;
-                            // код 10 — это отмена системой (keyguard/анимация/экран).
-                            // Перезапускаем диалог, чтобы человек не оставался с PIN.
-                            canceledRetries++
-                            window.decorView.postDelayed(
-                                { promptBiometric(onSuccess) },
-                                700L * canceledRetries,
-                            )
-                        } else if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
-                            // Человек сам выбрал «Ввести PIN» — больше не навязываемся.
-                            canceledRetries = 0
-                        }
-                    }
-
-                    override fun onAuthenticationFailed() {
-                        sawFailure = true
-                    }
-                },
-            )
-            val info = BiometricPrompt.PromptInfo.Builder()
-                // Системный диалог уже показывает имя приложения сверху —
-                // не дублируем его в заголовке.
-                .setTitle("Вход в приложение")
-                .setSubtitle("Отпечаток пальца или PIN")
-                .setNegativeButtonText("Ввести PIN")
-                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
-                // После распознавания лица не просим ещё раз нажать «Подтвердить»:
-                // лишний шаг выглядел как «палец не сработал».
-                .setConfirmationRequired(false)
-                .build()
-            prompt.authenticate(info)
-        }.onFailure { error ->
+        biometricOnSuccess = onSuccess
+        biometricStartedAt = System.currentTimeMillis()
+        // Фокус снимаем здесь, до показа: в колбэке ошибки окно уже без фокуса
+        // (он у системного диалога), и значение всегда false.
+        biometricStartContext = "focus=${window.decorView.hasWindowFocus()}, " +
+            "keyguard=${keyguard?.isKeyguardLocked}, " +
+            "interactive=${power.isInteractive}, " +
+            "state=${lifecycle.currentState}, " +
+            "sinceResume=${System.currentTimeMillis() - lastResumeAt}ms"
+        runCatching { biometricPrompt.authenticate(promptInfo) }.onFailure { error ->
             biometricInFlight = false
-            logs.error(
+            biometricOnSuccess = null
+            clientLogs.error(
                 tag = "biometric",
                 message = "Не удалось показать запрос отпечатка",
                 throwable = error,
+                context = biometricStartContext,
             )
         }
     }

@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.ui.components.MemberAvatar
@@ -69,26 +72,30 @@ fun LockScreen(
 
     val view = LocalView.current
     val context = LocalContext.current
-    LaunchedEffect(biometricAvailable) {
-        if (biometricAvailable) {
-            // После разблокировки телефона окно получает фокус не мгновенно, а пока
-            // системный keyguard не снят, BiometricPrompt тут же отменяется системой
-            // (на телефоне это выглядело как «вдруг просит PIN»). Ждём оба условия.
-            val keyguard = context.getSystemService(
-                android.app.KeyguardManager::class.java,
-            )
-            val deadline = System.currentTimeMillis() + 6_000
-            while (
-                (!view.hasWindowFocus() || keyguard?.isKeyguardLocked == true) &&
-                System.currentTimeMillis() < deadline
-            ) {
-                delay(100)
-            }
-            // keyguard снимается с анимацией: если запросить отпечаток сразу, система
-            // может отменить диалог (ERROR_CANCELED), и человек видит PIN.
-            delay(700)
-            if (keyguard?.isKeyguardLocked != true) onBiometric()
+    // Автозапрос отпечатка перевзводится на каждый выход приложения на передний план.
+    // Система закрывает диалог, когда приложение уходит в фон (гашение экрана), а
+    // одноразовый LaunchedEffect после возврата уже не запускался — оставался PIN.
+    var promptEpoch by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { promptEpoch++ }
+
+    LaunchedEffect(promptEpoch, biometricAvailable) {
+        if (!biometricAvailable) return@LaunchedEffect
+        // Пока окно без фокуса или телефон ещё под keyguard, диалог отменяется системой
+        // (на телефоне это выглядело как «вдруг просит PIN»). Ждём оба условия.
+        val keyguard = context.getSystemService(
+            android.app.KeyguardManager::class.java,
+        )
+        val deadline = System.currentTimeMillis() + 6_000
+        while (
+            (!view.hasWindowFocus() || keyguard?.isKeyguardLocked == true) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            delay(100)
         }
+        // keyguard снимается с анимацией: если запросить отпечаток сразу, система
+        // может отменить диалог (ERROR_CANCELED), и человек видит PIN.
+        delay(350)
+        if (view.hasWindowFocus() && keyguard?.isKeyguardLocked != true) onBiometric()
     }
     // Тикер нужен и для обратного отсчёта после 5 неудач, и чтобы снять блокировку
     // ровно по времени, без перезапуска экрана.
@@ -140,10 +147,13 @@ fun LockScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = if (blocked) {
-                    "Попробуйте через ${blockedSeconds / 60}:${(blockedSeconds % 60).toString().padStart(2, '0')}"
-                } else {
-                    "Введите PIN из 4 цифр"
+                text = when {
+                    blocked ->
+                        "Попробуйте через ${blockedSeconds / 60}:${(blockedSeconds % 60).toString().padStart(2, '0')}"
+                    // После отмены системного диалога человек не должен гадать, куда
+                    // делся палец: оба способа названы, кнопка отпечатка рядом с PIN.
+                    biometricAvailable -> "Приложите палец или введите PIN"
+                    else -> "Введите PIN из 4 цифр"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
