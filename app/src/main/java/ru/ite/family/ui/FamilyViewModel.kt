@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -88,7 +89,9 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing
 
-    private val resumeSyncThrottle = ru.ite.family.data.sync.SyncThrottle()
+    private val autoSyncThrottle = ru.ite.family.data.sync.SyncThrottle()
+    private var quietSyncRunning = false
+    private var lastQuietSyncErrorAt = 0L
 
     private val _syncMessage = MutableStateFlow<String?>(null)
     val syncMessage: StateFlow<String?> = _syncMessage
@@ -411,14 +414,53 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Тихий синк при открытии приложения или возврате в него.
-     * Троттлинг — не чаще раза в минуту, чтобы не дёргать сервер на каждый resume.
+     * Тихий синк при открытии приложения, возврате в него и переходе в раздел.
+     *
+     * Идёт сразу в процессе, а не через `WorkManager`: на части прошивок фоновые
+     * задачи откладываются на часы, и открытый список остаётся старым до ручного
+     * обновления (жалоба 11.12: пункты жены не появились утром, событие —
+     * только после pull-to-refresh). WorkManager остаётся фоном на 15 минут.
+     *
+     * Троттлинг — не чаще раза в минуту (BR-005 R15a): переходы по разделам
+     * и повторные resume не дёргают сервер.
      */
-    fun syncOnResume() {
+    fun syncQuietly(trigger: String) {
         if (!sync.isConnected()) return
-        if (!resumeSyncThrottle.tryAcquire(android.os.SystemClock.elapsedRealtime())) return
-        SyncScheduler.requestNow(getApplication())
+        if (_syncing.value || quietSyncRunning) return
+        if (!autoSyncThrottle.tryAcquire(android.os.SystemClock.elapsedRealtime())) return
+        quietSyncRunning = true
+        scope.launch {
+            try {
+                sync.syncNow()
+                container.setServerOnline(true)
+                rebindIfPending()
+                refreshRemindersNow()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                container.setServerOnline(false)
+                // Пишем не чаще раза в пять минут: при недоступном сервере
+                // переходы по разделам иначе забьют кольцо логов.
+                val now = System.currentTimeMillis()
+                if (now - lastQuietSyncErrorAt > 5 * 60_000) {
+                    lastQuietSyncErrorAt = now
+                    container.clientLogs.error(
+                        "sync",
+                        "Тихая синхронизация не прошла",
+                        error,
+                        "trigger=$trigger",
+                    )
+                }
+            } finally {
+                quietSyncRunning = false
+                _syncState.value = sync.state()
+            }
+        }
     }
+
+    fun syncOnResume() = syncQuietly("resume")
+
+    fun syncOnScreenOpen(route: String) = syncQuietly("screen:$route")
 
     fun syncNow() {
         if (!sync.isConnected()) {
@@ -485,6 +527,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         _syncMessage.value = null
     }
 
+    /**
+     * После правки ставим фоновую задачу: она выгрузит изменения, даже если
+     * приложение закроют. Накопленное до неё выгрузит и любой тихий синк —
+     * он всегда начинается с push.
+     */
     private fun scheduleSync() {
         if (sync.isConnected()) SyncScheduler.requestNow(getApplication<android.app.Application>())
     }

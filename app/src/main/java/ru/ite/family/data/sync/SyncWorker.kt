@@ -27,13 +27,25 @@ class SyncWorker(
                 container.repository.upcomingForReminders(),
             )
             Result.success()
-        }.getOrElse { Result.retry() }
+        }.getOrElse { error ->
+            // Раньше сбой фонового синка терялся молча: данные устаревали без
+            // следов в логах (жалоба 11.12 на отложенную синхронизацию).
+            container.clientLogs.error(
+                "sync",
+                "Фоновый синк не прошёл",
+                error,
+                "tags=${tags.joinToString(",")}",
+            )
+            Result.retry()
+        }
     }
 }
 
 object SyncScheduler {
     private const val PERIODIC = "family-sync-periodic"
     private const val NOW = "family-sync-now"
+    private const val TAG_PERIODIC = "sync-periodic"
+    private const val TAG_NOW = "sync-now"
 
     private val network = Constraints.Builder()
         .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -42,6 +54,7 @@ object SyncScheduler {
     fun schedule(context: Context) {
         val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
             .setConstraints(network)
+            .addTag(TAG_PERIODIC)
             .build()
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
@@ -50,6 +63,7 @@ object SyncScheduler {
     fun requestNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(network)
+            .addTag(TAG_NOW)
             .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, request)

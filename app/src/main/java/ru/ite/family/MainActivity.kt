@@ -361,6 +361,11 @@ private fun FamilyRoot(vm: FamilyViewModel, nav: NavHostController) {
 
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
+    // Перешли в раздел — подтягиваем изменения сразу, а не ждём, пока
+    // приложение уйдёт в фон и вернётся. Троттлинг общий с resume.
+    LaunchedEffect(route) {
+        if (route != null) vm.syncOnScreenOpen(route)
+    }
     var pendingCreate by remember { mutableStateOf<String?>(null) }
     val topLevel = setOf(Dest.TODAY, Dest.ACTIVITIES, Dest.TASKS, Dest.SHOPPING, Dest.DOCUMENTS)
     val todayEvents by vm.todayEvents.collectAsState()
