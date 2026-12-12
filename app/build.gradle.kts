@@ -23,8 +23,8 @@ android {
         applicationId = "ru.ite.family"
         minSdk = 26
         targetSdk = 34
-        versionCode = 46
-        versionName = "0.8.26"
+        versionCode = 47
+        versionName = "0.8.27"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

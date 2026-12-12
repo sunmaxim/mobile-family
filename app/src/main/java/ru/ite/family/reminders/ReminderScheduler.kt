@@ -24,6 +24,14 @@ object ReminderScheduler {
     private const val PREFS = "family_reminders"
     private const val KEY_SCHEDULED_IDS = "scheduled_ids"
 
+    /**
+     * Планируем только ближайшие две недели: серии разворачиваются на 6 месяцев,
+     * и алярм на каждое вхождение упирался в лимит Android (500 на приложение).
+     * Дальние подхватывает пересборка из `SyncWorker` (каждые 15 минут) и при
+     * открытии приложения — к моменту события оно уже в горизонте.
+     */
+    private const val HORIZON_MILLIS = 14L * 24 * 60 * 60 * 1000
+
     fun refresh(context: Context, events: List<EventEntity>, now: Long = System.currentTimeMillis()) {
         val appContext = context.applicationContext
         cancelLegacyWork(appContext)
@@ -31,12 +39,17 @@ object ReminderScheduler {
         cancelScheduled(appContext, manager)
         if (manager == null) return
         val scheduled = events
+            .filter { isWithinHorizon(it.startsAt, now) }
             .filter { schedule(appContext, manager, it, now) }
             .map { it.id }
         prefs(appContext).edit()
             .putStringSet(KEY_SCHEDULED_IDS, scheduled.toSet())
             .apply()
     }
+
+    /** Ближайшие две недели — то, что реально ставим алярмами. */
+    internal fun isWithinHorizon(startsAt: Long, now: Long): Boolean =
+        startsAt > now && startsAt - now <= HORIZON_MILLIS
 
     /** RequestCode алярма: стабильный (одинаковый в любом процессе) хэш id события. */
     fun requestCode(eventId: String): Int = eventId.hashCode()
