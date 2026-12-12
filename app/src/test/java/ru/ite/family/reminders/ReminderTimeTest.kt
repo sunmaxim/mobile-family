@@ -18,6 +18,7 @@ class ReminderTimeTest {
         allDay: Boolean = false,
         status: String = "planned",
         enabled: Boolean = true,
+        minutesBefore: Int? = null,
     ) = EventEntity(
         id = "e1",
         categoryId = "c1",
@@ -26,6 +27,7 @@ class ReminderTimeTest {
         allDay = allDay,
         status = status,
         reminderEnabled = enabled,
+        reminderMinutesBefore = minutesBefore,
     )
 
     @Test
@@ -58,5 +60,33 @@ class ReminderTimeTest {
         val now = System.currentTimeMillis()
         assertFalse(ReminderTime.shouldSchedule(event(now + 10L * 60 * 60 * 1000), now, zone))
         assertTrue(ReminderTime.shouldSchedule(event(now + 30L * 60 * 60 * 1000), now, zone))
+    }
+
+    @Test
+    fun customMinutesBeforeForTimedEvent() {
+        val start = LocalDate.of(2026, 12, 5).atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+        assertEquals(
+            start - 15 * 60_000L,
+            ReminderTime.triggerAt(event(start, minutesBefore = 15), zone),
+        )
+        assertEquals(
+            start - 120 * 60_000L,
+            ReminderTime.triggerAt(event(start, minutesBefore = 120), zone),
+        )
+        assertEquals(
+            start - 2 * 24 * 60 * 60_000L,
+            ReminderTime.triggerAt(event(start, minutesBefore = 2 * 1440), zone),
+        )
+    }
+
+    @Test
+    fun customMinutesShiftNineOClockForAllDay() {
+        val start = LocalDate.of(2026, 12, 5).atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayBeforeNine = LocalDate.of(2026, 12, 4)
+            .atTime(LocalTime.of(9, 0)).atZone(zone).toInstant().toEpochMilli()
+        assertEquals(
+            dayBeforeNine,
+            ReminderTime.triggerAt(event(start, allDay = true, minutesBefore = 1440), zone),
+        )
     }
 }

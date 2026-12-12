@@ -422,6 +422,7 @@ class FamilyRepository(private val db: FamilyDatabase) {
                         note = event.note,
                         status = existing?.status ?: event.status,
                         reminderEnabled = event.reminderEnabled,
+                        reminderMinutesBefore = event.reminderMinutesBefore,
                         startsAt = startsAt,
                         seriesId = seriesId,
                         repeatWeekdays = event.repeatWeekdays,

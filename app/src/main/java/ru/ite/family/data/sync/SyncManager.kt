@@ -476,6 +476,7 @@ class SyncManager(
                             repeatMonthlyDay = event.repeatMonthlyDay,
                             repeatUntilEpochDay = event.repeatUntilEpochDay,
                             reminderEnabled = event.reminderEnabled,
+                            reminderMinutesBefore = event.reminderMinutesBefore,
                             participantIds = participants,
                         ),
                     )
@@ -770,6 +771,7 @@ class SyncManager(
                         repeatMonthlyDay = dto.repeatMonthlyDay,
                         repeatUntilEpochDay = dto.repeatUntilEpochDay,
                         reminderEnabled = dto.reminderEnabled,
+                        reminderMinutesBefore = dto.reminderMinutesBefore,
                         revision = change.revision,
                         pendingSync = pending,
                         createdAt = existing?.createdAt ?: System.currentTimeMillis(),

@@ -702,6 +702,10 @@ internal fun EventEditorDialog(
     var reminderEnabled by remember(initial) {
         mutableStateOf(event?.reminderEnabled ?: true)
     }
+    // null — прежнее поведение: за сутки для события со временем, 09:00 для «весь день».
+    var reminderMinutes by remember(initial) {
+        mutableStateOf(event?.reminderMinutesBefore)
+    }
     var repeatType by remember(initial, seriesHint) {
         mutableStateOf(
             when {
@@ -776,6 +780,7 @@ internal fun EventEditorDialog(
                 null
             },
             reminderEnabled = reminderEnabled,
+            reminderMinutesBefore = reminderMinutes,
             revision = event?.revision ?: 0,
             createdAt = event?.createdAt ?: System.currentTimeMillis(),
             updatedAt = System.currentTimeMillis(),
@@ -1022,7 +1027,7 @@ internal fun EventEditorDialog(
                         Column(Modifier.weight(1f)) {
                             Text("Напомнить", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                if (allDay) "В 09:00 дня события" else "За 24 часа до начала",
+                                reminderSummary(allDay, reminderMinutes),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1032,6 +1037,30 @@ internal fun EventEditorDialog(
                             onCheckedChange = { reminderEnabled = it },
                             enabled = !locked,
                         )
+                    }
+                    if (reminderEnabled) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            reminderOptions(allDay).forEach { (value, label) ->
+                                // Для тайм-события «по умолчанию» — это те же 24 часа,
+                                // поэтому подсвечиваем «1 день», хотя хранится null.
+                                val selected = if (value == null) {
+                                    reminderMinutes == null && allDay
+                                } else {
+                                    reminderMinutes == value ||
+                                        (value == 1440 && reminderMinutes == null && !allDay)
+                                }
+                                FilterChip(
+                                    colors = familyFilterChipColors(),
+                                    selected = selected,
+                                    enabled = !locked,
+                                    onClick = { reminderMinutes = value },
+                                    label = { Text(label) },
+                                )
+                            }
+                        }
                     }
                 }
                 item {
@@ -1307,6 +1336,35 @@ internal fun EventEditorDialog(
     }
 }
 
+
+/** Подпись под «Напомнить»: что произойдёт, если ничего не менять. */
+private fun reminderSummary(allDay: Boolean, minutes: Int?): String = when {
+    minutes != null -> "За " + when {
+        minutes % 1440 == 0 -> "${minutes / 1440} дн."
+        minutes % 60 == 0 -> "${minutes / 60} ч"
+        else -> "$minutes мин"
+    }
+    allDay -> "В 09:00 дня события"
+    else -> "За 24 часа до начала"
+}
+
+/** Варианты срока: для «весь день» якорь — 09:00, поэтому есть отдельный пункт. */
+private fun reminderOptions(allDay: Boolean): List<Pair<Int?, String>> = if (allDay) {
+    listOf(
+        null to "09:00 дня",
+        1440 to "За 1 день",
+        2880 to "За 2 дня",
+    )
+} else {
+    listOf(
+        15 to "15 мин",
+        30 to "30 мин",
+        60 to "1 ч",
+        120 to "2 ч",
+        1440 to "1 день",
+        2880 to "2 дня",
+    )
+}
 
 private enum class ActivitiesView { DAY, WEEK, MONTH }
 

@@ -23,11 +23,19 @@ object ReminderTime {
 
     fun triggerAt(event: EventEntity, zone: ZoneId = ZoneId.systemDefault()): Long? {
         if (!event.reminderEnabled || event.status != "planned") return null
+        val minutes = event.reminderMinutesBefore
+        val before = minutes?.let { it * 60_000L }
         return if (event.allDay) {
+            // «Весь день» напоминает в 09:00; выбранный срок сдвигает эту точку
+            // назад на N суток — «за день» = 09:00 предыдущего дня.
             val date = Instant.ofEpochMilli(event.startsAt).atZone(zone).toLocalDate()
-            date.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
-        } else {
+            val nine = date.atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+            if (before == null) nine else nine - before
+        } else if (before == null) {
+            // Прежнее поведение по умолчанию — за сутки.
             event.startsAt - DAY_MS
+        } else {
+            event.startsAt - before
         }
     }
 }

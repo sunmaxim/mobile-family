@@ -49,6 +49,8 @@ data class EventEntity(
     val repeatMonthlyDay: Int = 0,
     val repeatUntilEpochDay: Long? = null,
     val reminderEnabled: Boolean = true,
+    /** За сколько минут до начала напоминать; null — прежнее поведение по умолчанию. */
+    val reminderMinutesBefore: Int? = null,
     val revision: Long = 0,
     val pendingSync: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),

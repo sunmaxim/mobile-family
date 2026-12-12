@@ -45,6 +45,7 @@ data class EventDto(
     @SerialName("repeat_monthly_day") val repeatMonthlyDay: Int = 0,
     @SerialName("repeat_until_epoch_day") val repeatUntilEpochDay: Long? = null,
     @SerialName("reminder_enabled") val reminderEnabled: Boolean = true,
+    @SerialName("reminder_minutes_before") val reminderMinutesBefore: Int? = null,
     @SerialName("participant_ids") val participantIds: List<String> = emptyList(),
 )
 

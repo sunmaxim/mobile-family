@@ -16,14 +16,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Проверка рукописных миграций Room (версии 1…11).
+ * Проверка рукописных миграций Room (версии 1…12).
  *
  * Схемы версий ниже 11 никогда не экспортировались (`exportSchema` был выключен),
  * поэтому `MigrationTestHelper.createDatabase(name, 1)` недоступен: старых JSON нет.
  * Вместо этого стартовая база нужной версии создаётся «снимком» SQL — таблицы в том
  * виде, в каком их давала схема на этой версии (выведено из самих миграций).
- * Конечная схема (11) проверяется настоящим `11.json`, который KSP генерирует в
- * `app/schemas` при сборке.
+ * Конечные схемы (11, 12) проверяются настоящими `11.json`/`12.json`, которые KSP
+ * генерирует в `app/schemas` при сборке.
  */
 @RunWith(AndroidJUnit4::class)
 class MigrationTest {
@@ -171,6 +171,26 @@ class MigrationTest {
             .build()
         return FrameworkSQLiteOpenHelperFactory().create(config)
     }
+
+    @Test
+    fun migrate11To12_addsReminderMinutesWithoutLosingRows() {
+        val db = createRawDatabase(version = 11, tables = TABLES_V10_SQL)
+        db.insertMember(id = "m1", name = "Мама")
+        db.execSQL(
+            "INSERT INTO `events` (`id`, `categoryId`, `title`, `startsAt`) " +
+                "VALUES ('e1', NULL, 'Событие', 0)",
+        )
+        db.close()
+
+        val db12 = helper.runMigrationsAndValidate(TEST_DB, 12, true, *FamilyDatabase.ALL_MIGRATIONS)
+        assertEquals(1L, db12.count("events"))
+        db12.query("SELECT `reminderMinutesBefore` FROM `events` WHERE `id` = 'e1'").use { cursor ->
+            assertTrue("строка события должна остаться", cursor.moveToFirst())
+            assertTrue("новое поле по умолчанию NULL", cursor.isNull(0))
+        }
+        db12.close()
+    }
+
 }
 
 private fun SupportSQLiteDatabase.insertMember(id: String, name: String) {
