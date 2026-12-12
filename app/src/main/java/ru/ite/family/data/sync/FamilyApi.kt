@@ -261,3 +261,35 @@ fun normalizeServerUrl(raw: String): String {
     if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
     return url
 }
+
+/** Хост из URL без схемы, порта и пути: `https://family.example/api` → `family.example`. */
+internal fun hostOf(url: String): String = url
+    .removePrefix("https://")
+    .removePrefix("http://")
+    .substringBefore('/')
+    .substringBefore(':')
+    .lowercase()
+
+/** Приватная сеть или localhost: тут открытый http допустим. */
+internal fun isPrivateHost(host: String): Boolean {
+    if (host == "localhost" || host == "127.0.0.1" || host == "::1") return true
+    val parts = host.split('.').mapNotNull { it.toIntOrNull() }
+    if (parts.size != 4) return false
+    return when {
+        parts[0] == 10 -> true
+        parts[0] == 192 && parts[1] == 168 -> true
+        parts[0] == 172 && parts[1] in 16..31 -> true
+        else -> false
+    }
+}
+
+/**
+ * Токен по открытому каналу — только внутри домашней сети. Внешний сервер
+ * обязан быть на https, иначе адрес с http:// отклоняем до отправки запроса.
+ */
+fun requireSecureServerUrl(url: String) {
+    if (url.startsWith("https://")) return
+    require(isPrivateHost(hostOf(url))) {
+        "Для внешнего сервера нужен https:// — по http токен уйдёт открытым"
+    }
+}

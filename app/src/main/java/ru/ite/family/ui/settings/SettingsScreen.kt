@@ -1,5 +1,9 @@
 package ru.ite.family.ui.settings
 
+import ru.ite.family.reminders.ReminderScheduler
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.biometric.BiometricManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -37,23 +41,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ite.family.data.local.MemberEntity
@@ -62,6 +62,7 @@ import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.FamilySwitch
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.MemberAvatar
+import ru.ite.family.ui.components.NameInputDialog
 import ru.ite.family.ui.lock.PinSetupDialog
 import ru.ite.family.ui.lock.PinVerifyDialog
 import ru.ite.family.ui.components.familyFilterChipColors
@@ -93,10 +94,16 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
     val serverUrl = syncState?.serverUrl.orEmpty()
 
     val current = members.orEmpty().firstOrNull { it.id == currentId }
-    val others = members.orEmpty()
-        .filter { it.id != currentId }
-        .sortedWith(compareBy({ if (it.kind == "adult") 0 else 1 }, { it.createdAt }))
+    val others = remember(members, currentId) {
+        members.orEmpty()
+            .filter { it.id != currentId }
+            .sortedWith(compareBy({ if (it.kind == "adult") 0 else 1 }, { it.createdAt }))
+    }
 
+    // Поля «Добавить участника» — на уровне экрана: объявленные внутри item{}
+    // LazyColumn они теряли ввод, когда карточка уезжала за край.
+    var newName by rememberSaveable { mutableStateOf("") }
+    var newKind by rememberSaveable { mutableStateOf("adult") }
     var editMember by remember { mutableStateOf<MemberEntity?>(null) }
     var deleteMember by remember { mutableStateOf<MemberEntity?>(null) }
     var photoMember by remember { mutableStateOf<MemberEntity?>(null) }
@@ -196,8 +203,6 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
 
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-                    var newName by remember { mutableStateOf("") }
-                    var newKind by remember { mutableStateOf("adult") }
                     Text("Добавить участника", style = MaterialTheme.typography.labelLarge)
                     FamilyTextField(
                         value = newName,
@@ -240,6 +245,48 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
                             Icon(Icons.Default.QrCode2, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Показать QR для подключения телефона")
+                        }
+                    }
+                }
+            }
+
+            item {
+                SettingsCard("Напоминания") {
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    var exactAllowed by remember {
+                        mutableStateOf(ReminderScheduler.canScheduleExact(context))
+                    }
+                    // Вернулись из системных настроек — перепроверяем и, если точные
+                    // алярмы разрешили, пересобираем расписание (IMP-85).
+                    DisposableEffect(lifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                val now = ReminderScheduler.canScheduleExact(context)
+                                if (now && !exactAllowed) vm.rescheduleReminders()
+                                exactAllowed = now
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Точное время", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                if (exactAllowed) {
+                                    "Напоминания приходят в выбранную минуту"
+                                } else {
+                                    "Разрешите «Будильники и напоминания», иначе система " +
+                                        "может сдвинуть время"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (!exactAllowed) {
+                            TextButton(
+                                onClick = { ReminderScheduler.requestExactAlarmPermission(context) },
+                            ) { Text("Разрешить") }
                         }
                     }
                 }
@@ -389,39 +436,13 @@ fun SettingsScreen(vm: FamilyViewModel, onBack: () -> Unit) {
     }
 
     editMember?.let { member ->
-        var name by remember(member.id) {
-            mutableStateOf(TextFieldValue(member.name, TextRange(0, member.name.length)))
-        }
-        val nameFocus = remember { FocusRequester() }
-        val keyboard = LocalSoftwareKeyboardController.current
-        LaunchedEffect(member.id) {
-            nameFocus.requestFocus()
-            keyboard?.show()
-        }
-        AlertDialog(
-            onDismissRequest = { editMember = null },
-            title = { Text("Имя") },
-            text = {
-                FamilyTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Как зовут") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(nameFocus),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = name.text.isNotBlank(),
-                    onClick = {
-                        vm.renameMember(member.id, name.text)
-                        editMember = null
-                    },
-                ) { Text("Сохранить") }
-            },
-            dismissButton = { TextButton(onClick = { editMember = null }) { Text("Отмена") } },
+        NameInputDialog(
+            title = "Имя",
+            initial = member.name,
+            label = "Как зовут",
+            maxLength = MAX_MEMBER_NAME,
+            onConfirm = { name -> vm.renameMember(member.id, name) },
+            onDismiss = { editMember = null },
         )
     }
 
@@ -568,3 +589,6 @@ private fun ThemeMode.label(): String = when (this) {
 }
 
 private enum class LockFlow { SETUP, CHANGE_VERIFY, CHANGE_NEW, DISABLE }
+
+/** Имя участника: 60 символов хватает с запасом, дальше это уже не имя. */
+private const val MAX_MEMBER_NAME = 60

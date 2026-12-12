@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -93,9 +94,15 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.ZoneId
 import java.util.UUID
+import ru.ite.family.util.weekdaysToMask
+import ru.ite.family.util.ALL_WEEKDAYS
+import ru.ite.family.util.maskToWeekdays
+import ru.ite.family.ui.components.RepeatPicker
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
+import ru.ite.family.data.local.EventStatus
+import ru.ite.family.data.local.eventStatus
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.MemberEntity
 import kotlinx.coroutines.launch
@@ -149,16 +156,28 @@ fun ActivitiesScreen(
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     // Для каждого дня — цвет точки на каждое событие; часть может быть уже «Состоялось».
     val eventDots = remember(events) {
-        events.filter { it.event.status != "cancelled" }
+        events.filter { it.event.eventStatus != EventStatus.CANCELLED }
             .groupBy { it.event.startsAt.toLocalDate() }
             .mapValues { (_, dayEvents) ->
-                dayEvents.sortedBy { it.event.startsAt }.map { it.event.status == "done" }
+                dayEvents.sortedBy { it.event.startsAt }
+                    .map { it.event.eventStatus == EventStatus.DONE }
             }
     }
-    val selectedEvents = events.filter { it.event.startsAt.toLocalDate() == selectedDate }
-        .sortedBy { it.event.startsAt }
+    // Тяжёлые выборки — не в DSL LazyColumn: иначе пересчитываются на каждую
+    // рекомпозицию (меню, плашка, свайп) и на каждый день недели.
+    val selectedEvents = remember(events, selectedDate) {
+        events.filter { it.event.startsAt.toLocalDate() == selectedDate }
+            .sortedBy { it.event.startsAt }
+    }
     val today = LocalDate.now()
-    val weekDays = (0L..6L).map { today.plusDays(it) }
+    val weekDays = remember(today) { (0L..6L).map { today.plusDays(it) } }
+    val weekItems = remember(weekEvents) { weekEvents.sortedBy { it.event.startsAt } }
+    val weekByDay = remember(weekItems) {
+        weekItems.groupBy { it.event.startsAt.toLocalDate() }
+    }
+    val monthByDay = remember(events) {
+        events.groupBy { it.event.startsAt.toLocalDate() }.toSortedMap()
+    }
 
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -209,7 +228,11 @@ fun ActivitiesScreen(
             vm.setEventStatus(item.event.id, status)
             scope.launch {
                 val result = snackbarHostState.showSnackbar(
-                    message = if (status == "done") "Отмечено «Состоялось»" else "Отменено",
+                    message = if (status == EventStatus.DONE.value) {
+                        "Отмечено «Состоялось»"
+                    } else {
+                        "Отменено"
+                    },
                     actionLabel = "Отменить",
                     duration = SnackbarDuration.Long,
                 )
@@ -340,6 +363,7 @@ fun ActivitiesScreen(
                 MonthGrid(
                     month = month,
                     selected = selectedDate,
+                    today = today,
                     eventDots = eventDots,
                     onSelect = { date ->
                         vm.selectDate(date)
@@ -378,12 +402,11 @@ fun ActivitiesScreen(
 
             when (view) {
                 ActivitiesView.WEEK -> {
-                    val weekItems = weekEvents.sortedBy { it.event.startsAt }
                     if (weekItems.isEmpty()) {
                         item { EmptyHint("На этой неделе ничего нет") }
                     } else {
                         weekDays.forEach { date ->
-                            val dayEvents = weekItems.filter { it.event.startsAt.toLocalDate() == date }
+                            val dayEvents = weekByDay[date].orEmpty()
                             if (dayEvents.isNotEmpty()) {
                                 item {
                                     Spacer(Modifier.height(8.dp))
@@ -414,9 +437,6 @@ fun ActivitiesScreen(
                     }
                 }
                 ActivitiesView.MONTH -> {
-                    val monthByDay = events
-                        .groupBy { it.event.startsAt.toLocalDate() }
-                        .toSortedMap()
                     if (monthByDay.isEmpty()) {
                         item { EmptyHint("В этом месяце ничего нет") }
                     } else {
@@ -550,6 +570,7 @@ private fun WeekdayHeader() {
 private fun MonthGrid(
     month: YearMonth,
     selected: LocalDate,
+    today: LocalDate,
     eventDots: Map<LocalDate, List<Boolean>>,
     onSelect: (LocalDate) -> Unit,
 ) {
@@ -567,7 +588,7 @@ private fun MonthGrid(
                     ) {
                         if (date != null) {
                             val isSelected = date == selected
-                            val isToday = date == LocalDate.now()
+                            val isToday = date == today
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
@@ -588,7 +609,7 @@ private fun MonthGrid(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = when {
                                             isSelected -> MaterialTheme.colorScheme.onPrimary
-                                            date == LocalDate.now() -> MaterialTheme.colorScheme.primary
+                                            date == today -> MaterialTheme.colorScheme.primary
                                             date.dayOfWeek.value >= 6 -> MaterialTheme.colorScheme.error
                                             else -> MaterialTheme.colorScheme.onSurface
                                         },
@@ -645,8 +666,8 @@ internal fun EventEditorDialog(
     val context = LocalContext.current
     var previewImage by remember { mutableStateOf<File?>(null) }
     var attachmentToDelete by remember { mutableStateOf<EventAttachmentEntity?>(null) }
-    val attachments by vm.attachmentsFor(draftEventId)
-        .collectAsState(initial = emptyList())
+    val attachmentsFlow = remember(draftEventId) { vm.attachmentsFor(draftEventId) }
+    val attachments by attachmentsFlow.collectAsState(initial = emptyList())
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
@@ -660,7 +681,7 @@ internal fun EventEditorDialog(
             vm.attachFile(draftEventId, uri)
         }
     }
-    val locked = event?.status == "done"
+    val locked = event?.eventStatus == EventStatus.DONE
     val initialDateTime = event?.let { it.startsAt.toLocalDateTime() }
     val startDate = initialDateTime?.toLocalDate() ?: defaultDate
     val startTime = initialDateTime?.toLocalTime() ?: LocalTime.of(10, 0)
@@ -737,7 +758,7 @@ internal fun EventEditorDialog(
             durationMin = duration.toIntOrNull() ?: 60,
             allDay = allDay,
             note = note.trim(),
-            status = event?.status ?: "planned",
+            status = event?.status ?: EventStatus.PLANNED.value,
             seriesId = if (detachFromSeries) null else event?.seriesId,
             repeatWeekdays = if (!detachFromSeries) {
                 when (repeatType) {
@@ -766,9 +787,23 @@ internal fun EventEditorDialog(
         (event.seriesId != null || event.repeatWeekdays != 0 ||
             event.repeatMonthlyDay > 0 || seriesHint != null)
 
+    // Флаг «уже сохранено» — в ref: onDispose читает актуальное значение,
+    // иначе при повороте после сохранения удалил бы вложения нового события.
+    val savedRef = remember { mutableStateOf(false) }
+    val save: (EventEntity, List<String>) -> Unit = { entity, ids ->
+        savedRef.value = true
+        onSave(entity, ids)
+    }
     val closeEditor: () -> Unit = {
         if (event == null) vm.discardDraftAttachments(draftEventId)
         onDismiss()
+    }
+    // Диалог исчез без явного «Отмена» (поворот экрана, уход с вкладки):
+    // вложения черновика иначе остаются в БД и в files.
+    DisposableEffect(draftEventId) {
+        onDispose {
+            if (event == null && !savedRef.value) vm.discardDraftAttachments(draftEventId)
+        }
     }
 
     Dialog(
@@ -960,94 +995,27 @@ internal fun EventEditorDialog(
 
                 }
                 item {
-                    Text("Повтор", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            "none" to "Нет",
-                            "daily" to "Ежедневно",
-                            "weekly" to "Еженедельно",
-                            "monthly" to "Ежемесячно",
-                        ).forEach { (value, label) ->
-                            FilterChip(
-                                colors = familyFilterChipColors(),
-                                selected = repeatType == value,
-                                enabled = !locked,
-                                onClick = {
-                                    repeatType = value
-                                    if (value == "weekly" && weekdays.isEmpty()) {
-                                        weekdays = setOf(date.dayOfWeek.value)
-                                    }
-                                    if (value == "monthly") monthlyDay = date.dayOfMonth
-                                },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                }
-                if (seriesHint != null && event != null &&
-                    event.seriesId == null && event.repeatWeekdays == 0 &&
-                    event.repeatMonthlyDay == 0
-                ) {
-                    item {
-                        Text(
-                            "Похоже, это событие из серии — проверьте дни повтора.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (repeatType == "weekly") {
-                    item {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    RepeatPicker(
+                        repeatType = repeatType,
+                        onRepeatType = { repeatType = it },
+                        weekdays = weekdays,
+                        onWeekdays = { weekdays = it },
+                        monthlyDay = monthlyDay,
+                        onMonthlyDay = { monthlyDay = it },
+                        seedWeekday = date.dayOfWeek.value,
+                        seedMonthDay = date.dayOfMonth,
+                        enabled = !locked,
+                        includeDaily = true,
+                        hint = if (
+                            seriesHint != null && event != null &&
+                            event.seriesId == null && event.repeatWeekdays == 0 &&
+                            event.repeatMonthlyDay == 0
                         ) {
-                            listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
-                                .forEachIndexed { index, label ->
-                                    val day = index + 1
-                                    FilterChip(
-                                        colors = familyFilterChipColors(),
-                                        selected = day in weekdays,
-                                        enabled = !locked,
-                                        onClick = {
-                                            weekdays = if (day in weekdays) {
-                                                weekdays - day
-                                            } else {
-                                                weekdays + day
-                                            }
-                                        },
-                                        label = { Text(label) },
-                                    )
-                                }
-                        }
-                    }
-                }
-                if (repeatType == "monthly") {
-                    item {
-                        FamilyTextField(
-                            value = monthlyDay.toString(),
-                            onValueChange = { value ->
-                                val parsed = value.filter { it.isDigit() }.take(2).toIntOrNull()
-                                if (parsed != null) monthlyDay = parsed.coerceIn(1, 31)
-                            },
-                            label = { Text("День месяца") },
-                            modifier = Modifier.width(160.dp),
-                            singleLine = true,
-                            enabled = !locked,
-                        )
-                    }
-                }
-                if (repeatType != "none") {
-                    item {
-                        Text(
-                            "Вхождения создаются на 6 месяцев вперёд",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                            "Похоже, это событие из серии — проверьте дни повтора."
+                        } else {
+                            null
+                        },
+                    )
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1150,8 +1118,8 @@ internal fun EventEditorDialog(
                 }
                 if (event != null) {
                     item {
-                        when (event.status) {
-                            "done" -> Row(
+                        when (event.eventStatus) {
+                            EventStatus.DONE -> Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1168,7 +1136,7 @@ internal fun EventEditorDialog(
                                     color = MaterialTheme.colorScheme.secondary,
                                 )
                             }
-                            "cancelled" -> Row(
+                            EventStatus.CANCELLED -> Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -1179,15 +1147,15 @@ internal fun EventEditorDialog(
                                 )
                                 Spacer(Modifier.weight(1f))
                                 TextButton(
-                                    onClick = { onSetStatus(event.id, "planned") },
+                                    onClick = { onSetStatus(event.id, EventStatus.PLANNED.value) },
                                 ) { Text("Запланировать") }
                             }
                             else -> Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(
-                                    onClick = { onSetStatus(event.id, "done") },
+                                    onClick = { onSetStatus(event.id, EventStatus.DONE.value) },
                                 ) { Text("Состоялось") }
                                 TextButton(
-                                    onClick = { onSetStatus(event.id, "cancelled") },
+                                    onClick = { onSetStatus(event.id, EventStatus.CANCELLED.value) },
                                 ) { Text("Отменить") }
                             }
                         }
@@ -1208,7 +1176,7 @@ internal fun EventEditorDialog(
                     }
                     Spacer(Modifier.weight(1f))
                     if (locked && event != null) {
-                        Button(onClick = { onSetStatus(event.id, "planned") }) {
+                        Button(onClick = { onSetStatus(event.id, EventStatus.PLANNED.value) }) {
                             Text("Снять отметку")
                         }
                     } else {
@@ -1218,7 +1186,7 @@ internal fun EventEditorDialog(
                                 if (isSeries) {
                                     showSeriesChoice = true
                                 } else {
-                                    onSave(
+                                    save(
                                         buildEvent(
                                             detachFromSeries = event != null && repeatType == "none",
                                         ),
@@ -1314,7 +1282,7 @@ internal fun EventEditorDialog(
                 TextButton(
                     onClick = {
                         showSeriesChoice = false
-                        onSave(
+                        save(
                             buildEvent(detachFromSeries = true),
                             participantIds.value.toList(),
                         )
@@ -1326,7 +1294,7 @@ internal fun EventEditorDialog(
                     TextButton(
                         onClick = {
                             showSeriesChoice = false
-                            onSave(
+                            save(
                                 buildEvent(detachFromSeries = false),
                                 participantIds.value.toList(),
                             )
@@ -1430,7 +1398,7 @@ private fun detectSeriesHint(event: EventEntity, all: List<EventEntity>): Set<In
         other.id != event.id &&
             other.title == event.title &&
             other.allDay == event.allDay &&
-            other.status != "cancelled" &&
+            other.status != EventStatus.CANCELLED.value &&
             (event.allDay || other.startsAt.toLocalDateTime().toLocalTime() == time)
     }
     if (matches.size < 2) return null
@@ -1439,11 +1407,3 @@ private fun detectSeriesHint(event: EventEntity, all: List<EventEntity>): Set<In
         .toSet()
 }
 
-/** Все семь дней: «ежедневно» хранится той же маской, что и еженедельно. */
-private const val ALL_WEEKDAYS = 0b1111111
-
-private fun maskToWeekdays(mask: Int): Set<Int> =
-    (1..7).filter { mask and (1 shl (it - 1)) != 0 }.toSet()
-
-private fun weekdaysToMask(days: Set<Int>): Int =
-    days.sumOf { 1 shl (it - 1) }

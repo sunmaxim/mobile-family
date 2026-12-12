@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ru.ite.family.data.local.eventStatus
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventEntity
@@ -71,19 +72,10 @@ fun EventDetailsDialog(
         title = {
             Column {
                 Text(event.title, style = MaterialTheme.typography.headlineSmall)
-                if (event.status == "done") {
-                    Text(
-                        "Состоялось",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                } else if (event.status == "cancelled") {
-                    Text(
-                        "Отменено",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
+                EventStatusBadge(
+                    status = event.eventStatus,
+                    textStyle = MaterialTheme.typography.labelMedium,
+                )
             }
         },
         text = {

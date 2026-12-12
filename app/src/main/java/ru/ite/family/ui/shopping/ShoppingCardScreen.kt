@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -66,6 +64,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +75,8 @@ import androidx.compose.ui.unit.sp
 import ru.ite.family.data.local.ShoppingItemEntity
 import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.components.showUndo
+import ru.ite.family.ui.components.CharCounter
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.SwipeActionRow
@@ -88,7 +89,8 @@ import ru.ite.family.ui.components.EmptyHint
 fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) {
     val flow = remember(cardId) { vm.card(cardId) }
     val card by flow.collectAsState(initial = null)
-    var input by remember { mutableStateOf("") }
+    // rememberSaveable: поворот во время набора не должен терять текст.
+    var input by rememberSaveable { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
@@ -97,17 +99,13 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
     val deleteWithUndo: (String) -> Unit = { id ->
         vm.deleteItem(id)
         scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "Пункт удалён",
-                actionLabel = "Вернуть",
-                withDismissAction = true,
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) vm.restoreItem(id)
+            if (snackbarHostState.showUndo("Пункт удалён")) vm.restoreItem(id)
         }
     }
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var editingValue by remember { mutableStateOf(TextFieldValue("")) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingValue by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
     // Перед открытием правки другой строки явно сохраняем текущую: иначе
     // порядок «потеря фокуса → клик по новой строке» переносит текст.
     val startEdit: (ShoppingItemEntity) -> Unit = { target ->
@@ -120,8 +118,15 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
         editingValue = TextFieldValue(text, TextRange(text.length))
     }
 
-    val items = card?.liveItems.orEmpty()
-        .sortedWith(compareBy({ it.checked }, { if (it.checked) -(it.checkedAt ?: 0L) else it.position.toLong() }))
+    val liveItems = card?.liveItems
+    val items = remember(liveItems) {
+        liveItems.orEmpty().sortedWith(
+            compareBy(
+                { it.checked },
+                { if (it.checked) -(it.checkedAt ?: 0L) else it.position.toLong() },
+            ),
+        )
+    }
     val listState = rememberLazyListState()
     // После добавления пункта прокручиваем к нему: в полном списке он иначе
     // оказывается под клавиатурой и выглядит как «не добавился».
@@ -153,13 +158,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                         IconButton(onClick = {
                             vm.archiveCard(cardId, true)
                             scope.launch {
-                                val result = snackbarHostState.showSnackbar(
-                                    message = "Список в архиве",
-                                    actionLabel = "Вернуть",
-                                    withDismissAction = true,
-                                    duration = SnackbarDuration.Short,
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
+                                if (snackbarHostState.showUndo("Список в архиве")) {
                                     vm.archiveCard(cardId, false)
                                 }
                             }
@@ -170,13 +169,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                         IconButton(onClick = {
                             vm.archiveCard(cardId, false)
                             scope.launch {
-                                val result = snackbarHostState.showSnackbar(
-                                    message = "Список возвращён",
-                                    actionLabel = "В архив",
-                                    withDismissAction = true,
-                                    duration = SnackbarDuration.Short,
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
+                                if (snackbarHostState.showUndo("Список возвращён", "В архив")) {
                                     vm.archiveCard(cardId, true)
                                 }
                             }
@@ -215,18 +208,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
-                    if (input.length > MAX_ITEM_TITLE - 40) {
-                        Text(
-                            "${input.length}/$MAX_ITEM_TITLE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (input.length >= MAX_ITEM_TITLE) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                        )
-                    }
+                    CharCounter(input, MAX_ITEM_TITLE)
                 }
                 Spacer(Modifier.width(8.dp))
                 IconButton(
@@ -323,10 +305,18 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                             var wasFocused by remember(item.id) { mutableStateOf(false) }
                             val commit = {
                                 if (editingId == item.id) {
-                                    vm.renameItem(
-                                        item.id,
-                                        editingValue.text.trim().take(MAX_ITEM_TITLE),
-                                    )
+                                    val text = editingValue.text.trim()
+                                    if (text.isEmpty()) {
+                                        // Пустое имя репозиторий игнорирует — иначе
+                                        // казалось бы, что правка «не сохранилась».
+                                        vm.showMessage("Название пункта не может быть пустым")
+                                        editingValue = TextFieldValue(
+                                            item.title,
+                                            TextRange(item.title.length),
+                                        )
+                                    } else {
+                                        vm.renameItem(item.id, text.take(MAX_ITEM_TITLE))
+                                    }
                                     editingId = null
                                 }
                             }

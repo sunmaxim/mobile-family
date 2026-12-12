@@ -54,6 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import kotlinx.coroutines.launch
+import ru.ite.family.util.isTaskMine
+import ru.ite.family.data.local.EventStatus
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventWithParticipants
 import ru.ite.family.data.local.ShoppingCardWithItems
@@ -108,7 +110,11 @@ fun TodayScreen(
             vm.setEventStatus(item.event.id, status)
             scope.launch {
                 val result = snackbarHostState.showSnackbar(
-                    message = if (status == "done") "Отмечено «Состоялось»" else "Отменено",
+                    message = if (status == EventStatus.DONE.value) {
+                        "Отмечено «Состоялось»"
+                    } else {
+                        "Отменено"
+                    },
                     actionLabel = "Отменить",
                     duration = SnackbarDuration.Long,
                 )
@@ -121,9 +127,10 @@ fun TodayScreen(
 
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     val today = LocalDate.now()
-    val myTasks = tasks.filter { item ->
-        item.task.status == "open" &&
-            (item.assignees.isEmpty() || item.assignees.any { it.id == member?.id })
+    val myTasks = remember(tasks, member?.id) {
+        tasks.filter { item ->
+            item.task.status == "open" && isTaskMine(item, member?.id)
+        }
     }
     val activeCards = cards.filter { it.card.status == "active" }
     val pendingItems = activeCards.sumOf { card -> card.liveItems.count { !it.checked } }

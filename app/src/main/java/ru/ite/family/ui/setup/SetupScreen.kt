@@ -37,6 +37,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,15 +66,21 @@ fun SetupScreen(
     joinError: String? = null,
     joinPeek: PeekResponse? = null,
 ) {
-    val adults = remember { mutableStateListOf<String>() }
-    val children = remember { mutableStateListOf<String>() }
-    var mode by remember { mutableStateOf("create") }
-    var joinName by remember { mutableStateOf("") }
-    var serverUrl by remember { mutableStateOf("") }
-    var inviteCode by remember { mutableStateOf("") }
-    var selectedMemberId by remember { mutableStateOf<String?>(null) }
-    var scannedMemberId by remember { mutableStateOf<String?>(null) }
-    var showScanner by remember { mutableStateOf(false) }
+    // rememberSaveable: поворот на экране подключения не должен стирать
+    // введённые имена, адрес сервера и код приглашения.
+    val adults = rememberSaveable(saver = stringListSaver()) {
+        mutableStateListOf<String>()
+    }
+    val children = rememberSaveable(saver = stringListSaver()) {
+        mutableStateListOf<String>()
+    }
+    var mode by rememberSaveable { mutableStateOf("create") }
+    var joinName by rememberSaveable { mutableStateOf("") }
+    var serverUrl by rememberSaveable { mutableStateOf("") }
+    var inviteCode by rememberSaveable { mutableStateOf("") }
+    var selectedMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var scannedMemberId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showScanner by rememberSaveable { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -452,4 +461,10 @@ private fun MemberDto.toEntity() = MemberEntity(
     name = name,
     kind = kind,
     color = color.removePrefix("#").toLongOrNull(16)?.let { 0xFF000000L or it } ?: 0xFF2563EB,
+)
+
+/** Saver для списка имён: SnapshotStateList переживает поворот и смерть процесса. */
+private fun stringListSaver() = listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<String>, String>(
+    save = { it.toList() },
+    restore = { it.toMutableStateList() },
 )

@@ -170,6 +170,44 @@ class FamilyRepository(private val db: FamilyDatabase) {
         )
     }
 
+    /**
+     * Возврат файла из корзины — локально: синк отправит обычный update
+     * с `deleted_at = null`, серверу не нужно отдельное «восстановить».
+     * Так «Вернуть» работает и без связи.
+     */
+    suspend fun restoreDocument(id: String) {
+        val document = documentDao.document(id) ?: return
+        documentDao.upsertDocument(
+            document.copy(
+                deletedAt = null,
+                updatedAt = System.currentTimeMillis(),
+                pendingSync = true,
+            ),
+        )
+    }
+
+    /** Возврат папки вместе с вложенными папками и файлами (как удалялась). */
+    suspend fun restoreFolder(id: String) {
+        val now = System.currentTimeMillis()
+        val folders = documentDao.foldersIncludingDeleted()
+        val documents = documentDao.documentsIncludingDeleted()
+        val stack = mutableListOf(id)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeAt(stack.lastIndex)
+            folders.firstOrNull { it.id == current }?.let { folder ->
+                documentDao.upsertFolder(
+                    folder.copy(deletedAt = null, updatedAt = now, pendingSync = true),
+                )
+            }
+            documents.filter { it.folderId == current }.forEach { document ->
+                documentDao.upsertDocument(
+                    document.copy(deletedAt = null, updatedAt = now, pendingSync = true),
+                )
+            }
+            stack += folders.filter { it.parentId == current }.map { it.id }
+        }
+    }
+
     suspend fun renameDocument(id: String, name: String) {
         val document = documentDao.document(id) ?: return
         documentDao.upsertDocument(

@@ -23,8 +23,8 @@ android {
         applicationId = "ru.ite.family"
         minSdk = 26
         targetSdk = 34
-        versionCode = 45
-        versionName = "0.8.25"
+        versionCode = 46
+        versionName = "0.8.26"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,6 +62,11 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    sourceSets {
+        // Схемы Room для MigrationTestHelper лежат в app/schemas (см. ksp ниже).
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
     }
 
     packaging {
@@ -105,4 +110,12 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.room.testing)
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }

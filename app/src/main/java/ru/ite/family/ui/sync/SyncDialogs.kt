@@ -71,7 +71,8 @@ fun SyncSection(vm: FamilyViewModel) {
     val state by vm.syncState.collectAsState()
     val syncing by vm.syncing.collectAsState()
     val conflicts by vm.conflictCount.collectAsState()
-    val message by vm.syncMessage.collectAsState()
+    val syncError by vm.syncError.collectAsState()
+    val connectError by vm.connectError.collectAsState()
     val online by vm.serverOnline.collectAsState()
     var showConnect by remember { mutableStateOf(false) }
     var showConflicts by remember { mutableStateOf(false) }
@@ -129,9 +130,7 @@ fun SyncSection(vm: FamilyViewModel) {
                 }
             }
         }
-        val errorText = message?.takeIf {
-            !it.startsWith("Синхронизировано") && !it.startsWith("Есть конфликты")
-        }
+        val errorText = syncError
         val lastSync = state?.lastSyncAt
         val status = when {
             syncing -> "Синхронизация…"
@@ -167,9 +166,7 @@ fun SyncSection(vm: FamilyViewModel) {
             switching = switching,
             peek = vm.joinPeek.collectAsState().value,
             peeking = vm.peeking.collectAsState().value,
-            peekError = message?.takeIf {
-                !it.startsWith("Синхронизировано") && !it.startsWith("Есть конфликты")
-            },
+            peekError = connectError,
             onPeek = { url, code -> vm.peekServer(url, code) },
             onResetPeek = { vm.resetServerPeek() },
             onConnect = { url, code -> vm.connectServer(url, code) },

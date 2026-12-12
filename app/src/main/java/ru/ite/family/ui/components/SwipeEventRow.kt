@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import ru.ite.family.data.local.EventStatus
 import ru.ite.family.data.local.CategoryEntity
 import ru.ite.family.data.local.EventAttachmentEntity
 import ru.ite.family.data.local.EventWithParticipants
@@ -43,8 +44,8 @@ internal fun SwipeEventRow(
         swipeRightLabel = "Отменить",
         swipeRightIcon = Icons.Default.Close,
         swipeRightColor = MaterialTheme.colorScheme.error,
-        onSwipeLeft = { onStatus("done") },
-        onSwipeRight = { onStatus("cancelled") },
+        onSwipeLeft = { onStatus(EventStatus.DONE.value) },
+        onSwipeRight = { onStatus(EventStatus.CANCELLED.value) },
     ) {
         // Строка должна быть непрозрачной: иначе цвет свайп-фона просвечивает
         // сквозь неё даже в покое («розовая» полоса на «Ближайших событиях»).

@@ -93,8 +93,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     private var quietSyncRunning = false
     private var lastQuietSyncErrorAt = 0L
 
-    private val _syncMessage = MutableStateFlow<String?>(null)
-    val syncMessage: StateFlow<String?> = _syncMessage
+    // Ошибки — отдельными потоками: UI не должен угадывать их по тексту
+    // сообщения (раньше «Сервер подключён» красился как ошибка).
+    private val _syncError = MutableStateFlow<String?>(null)
+    val syncError: StateFlow<String?> = _syncError
+    private val _connectError = MutableStateFlow<String?>(null)
+    val connectError: StateFlow<String?> = _connectError
 
     private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
@@ -228,6 +232,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         scope.launch { rebindIfPending() }
         scope.launch { repo.ensureCategories() }
         scope.launch { refreshRemindersNow() }
+        // Снимок камеры удаляется после загрузки; если загрузку прервали —
+        // файл остался бы в cache навсегда. Раз в сутки чистим старое.
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val dir = File(getApplication<android.app.Application>().cacheDir, "camera")
+                val floor = System.currentTimeMillis() - 24 * 60 * 60 * 1000
+                dir.listFiles()?.filter { it.lastModified() < floor }?.forEach { it.delete() }
+            }
+        }
         scope.launch {
             repo.adults.collect { list ->
                 val current = currentMemberId.value
@@ -262,17 +275,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameMember(id: String, name: String) {
-        scope.launch {
-            repo.renameMember(id, name)
-            scheduleSync()
-        }
+        mutate("Не удалось сохранить участника") { repo.renameMember(id, name) }
     }
 
     fun setMemberAvatar(id: String, avatar: String?) {
-        scope.launch {
-            repo.setMemberAvatar(id, avatar)
-            scheduleSync()
-        }
+        mutate("Не удалось сохранить фото") { repo.setMemberAvatar(id, avatar) }
     }
 
     /** Фото из галереи → 256 px JPEG в base64 (без внешнего хранилища). */
@@ -313,9 +320,9 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
             _syncing.value = true
             try {
                 sync.connect(serverUrl, inviteCode, join, initialUpload = true)
-                _syncMessage.value = "Сервер подключён"
+                _connectError.value = null
             } catch (error: Exception) {
-                _syncMessage.value = error.message ?: "Не удалось подключиться"
+                _connectError.value = error.message ?: "Не удалось подключиться"
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
@@ -351,9 +358,9 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 selectMember(response.memberId)
                 _joinPeek.value = null
-                _syncMessage.value = "Подключено к семье"
+                _connectError.value = null
             } catch (error: Exception) {
-                _syncMessage.value = error.message ?: "Не удалось подключиться"
+                _connectError.value = error.message ?: "Не удалось подключиться"
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
@@ -381,9 +388,9 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                     initialUpload = true,
                 )
                 selectMember(response.memberId)
-                _syncMessage.value = "Сервер подключён"
+                _connectError.value = null
             } catch (error: Exception) {
-                _syncMessage.value = error.message ?: "Не удалось подключиться"
+                _connectError.value = error.message ?: "Не удалось подключиться"
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
@@ -396,12 +403,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun peekFamily(serverUrl: String, inviteCode: String) {
         scope.launch {
             _peeking.value = true
-            _syncMessage.value = null
+            _connectError.value = null
             try {
                 _joinPeek.value = sync.peek(serverUrl, inviteCode)
             } catch (error: Exception) {
                 _joinPeek.value = null
-                _syncMessage.value = error.message ?: "Не удалось найти семью"
+                _connectError.value = error.message ?: "Не удалось найти семью"
             } finally {
                 _peeking.value = false
             }
@@ -410,7 +417,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetJoinPeek() {
         _joinPeek.value = null
-        _syncMessage.value = null
+        _connectError.value = null
     }
 
     /**
@@ -464,7 +471,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncNow() {
         if (!sync.isConnected()) {
-            _syncMessage.value = "Сервер не подключён"
+            _syncError.value = "Сервер не подключён"
             return
         }
         scope.launch {
@@ -473,18 +480,18 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                 val result = sync.syncNow()
                 container.setServerOnline(true)
                 rebindIfPending()
-                _syncMessage.value = when {
+                _syncError.value = when {
                     result.conflicts > 0 -> "Есть конфликты: ${result.conflicts}"
                     result.rejected > 0 ->
                         "Не синхронизировано: ${result.rejectedReason ?: result.rejected}"
-                    else -> "Синхронизировано"
+                    else -> null
                 }
             } catch (error: Exception) {
                 // Синк не прошёл: сервер не ответил — индикатор сразу красный,
                 // иначе рядом со «Синхронизировано» висит старая ошибка.
                 container.setServerOnline(false)
                 container.clientLogs.error("sync", "Синхронизация не прошла", error, "syncNow")
-                _syncMessage.value = syncErrorMessage(error)
+                _syncError.value = syncErrorMessage(error)
             } finally {
                 _syncing.value = false
                 _syncState.value = sync.state()
@@ -523,8 +530,8 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         _userMessage.tryEmit(text)
     }
 
-    fun clearSyncMessage() {
-        _syncMessage.value = null
+    fun clearSyncError() {
+        _syncError.value = null
     }
 
     /**
@@ -534,6 +541,21 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun scheduleSync() {
         if (sync.isConnected()) SyncScheduler.requestNow(getApplication<android.app.Application>())
+    }
+
+    /**
+     * Мутация данных: исключение репозитория (БД, файлы) не должно ронять процесс —
+     * `viewModelScope.launch` без обработчика убивает приложение. Ошибка уходит
+     * в логи и плашкой, синк ставится в очередь в любом случае.
+     */
+    private fun mutate(message: String, block: suspend () -> Unit) {
+        scope.launch {
+            runCatching { block() }.onFailure { error ->
+                container.clientLogs.error("ui", message, error, "mutate")
+                _userMessage.tryEmit(message)
+            }
+            scheduleSync()
+        }
     }
 
     fun previousMonth() { month.value = month.value.minusMonths(1) }
@@ -647,10 +669,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameFolder(id: String, name: String) {
-        scope.launch {
-            repo.renameFolder(id, name)
-            scheduleSync()
-        }
+        mutate("Не удалось переименовать папку") { repo.renameFolder(id, name) }
     }
 
     fun moveFolder(id: String, parentId: String?) {
@@ -662,10 +681,7 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteFolder(id: String) {
-        scope.launch {
-            repo.deleteFolder(id)
-            scheduleSync()
-        }
+        mutate("Не удалось удалить папку") { repo.deleteFolder(id) }
     }
 
     fun folderContentsCount(id: String, onCount: (Int, Int) -> Unit) {
@@ -676,31 +692,19 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteDocument(id: String) {
-        scope.launch {
-            repo.deleteDocument(id)
-            scheduleSync()
-        }
+        mutate("Не удалось удалить файл") { repo.deleteDocument(id) }
     }
 
     fun renameDocument(id: String, name: String) {
-        scope.launch {
-            repo.renameDocument(id, name)
-            scheduleSync()
-        }
+        mutate("Не удалось переименовать файл") { repo.renameDocument(id, name) }
     }
 
     fun moveDocument(id: String, folderId: String?) {
-        scope.launch {
-            repo.moveDocument(id, folderId)
-            scheduleSync()
-        }
+        mutate("Не удалось переместить файл") { repo.moveDocument(id, folderId) }
     }
 
     fun setDocumentTags(id: String, tags: List<String>) {
-        scope.launch {
-            repo.setDocumentTags(id, tags)
-            scheduleSync()
-        }
+        mutate("Не удалось сохранить теги") { repo.setDocumentTags(id, tags) }
     }
 
     fun removeDocumentDownload(id: String) {
@@ -753,6 +757,12 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                     resolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     } ?: error("Не удалось прочитать файл")
+                    // Снимок камеры лежит во временном каталоге: после копирования
+                    // в files он не нужен (иначе cache растёт с каждой съёмкой).
+                    val app = getApplication<android.app.Application>()
+                    if (uri.authority == "${app.packageName}.files") {
+                        uri.path?.let { runCatching { File(it).delete() } }
+                    }
                     if (target.length() > 10L * 1024 * 1024) {
                         target.delete()
                         error("Файл больше 10 МБ")
@@ -791,7 +801,15 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
                         getApplication<android.app.Application>().filesDir,
                         "documents",
                     ).apply { mkdirs() }
-                    val target = File(dir, id)
+                    // Расширение обязательно: Word/WPS не открывают DOCX/XLSX
+                    // без него, а ACTION_VIEW ориентируется на имя файла.
+                    val extension = extensionForMime(document.mime)
+                    val target = File(
+                        dir,
+                        if (extension.isBlank()) id else "$id.$extension",
+                    )
+                    // Старая копия без расширения больше не нужна.
+                    File(dir, id).takeIf { it.exists() && it != target }?.delete()
                     target.writeBytes(bytes)
                     repo.setDocumentPath(id, target.absolutePath)
                     target
@@ -804,20 +822,21 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restoreDocument(id: String) {
-        scope.launch {
-            runCatching { sync.restoreDocument(id) }
-                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось восстановить") }
-        }
+        mutate("Не удалось вернуть файл") { repo.restoreDocument(id) }
     }
 
     fun restoreFolder(id: String) {
-        scope.launch {
-            runCatching { sync.restoreFolder(id) }
-                .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось восстановить") }
-        }
+        mutate("Не удалось вернуть папку") { repo.restoreFolder(id) }
     }
 
     fun emptyTrash() {
+        // Очистка — единственная корзина-операция, которую делает сервер (удаляет
+        // строки и блобы насовсем). Без связи говорим об этом по-человечески,
+        // а не показываем текст исключения.
+        if (!sync.isConnected()) {
+            _userMessage.tryEmit("Очистка корзины требует связи с сервером")
+            return
+        }
         scope.launch {
             runCatching { sync.emptyTrash() }
                 .onFailure { _userMessage.tryEmit(it.message ?: "Не удалось очистить корзину") }
@@ -892,6 +911,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Выдали разрешение на точные алярмы — пересобираем их без задержки. */
+    fun rescheduleReminders() {
+        scope.launch { refreshRemindersNow() }
+    }
+
     private suspend fun refreshRemindersNow() {
         ru.ite.family.reminders.ReminderScheduler.refresh(
             getApplication(),
@@ -911,17 +935,11 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTaskDone(id: String, done: Boolean) {
-        scope.launch {
-            repo.setTaskDone(id, done)
-            scheduleSync()
-        }
+        mutate("Не удалось обновить задачу") { repo.setTaskDone(id, done) }
     }
 
     fun deleteTask(id: String) {
-        scope.launch {
-            repo.deleteTask(id)
-            scheduleSync()
-        }
+        mutate("Не удалось удалить задачу") { repo.deleteTask(id) }
     }
 
     fun createCard(title: String, onCreated: (String) -> Unit) {
@@ -933,59 +951,35 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun renameCard(id: String, title: String) {
-        scope.launch {
-            repo.renameCard(id, title)
-            scheduleSync()
-        }
+        mutate("Не удалось переименовать список") { repo.renameCard(id, title) }
     }
 
     fun archiveCard(id: String, archived: Boolean) {
-        scope.launch {
-            repo.archiveCard(id, archived)
-            scheduleSync()
-        }
+        mutate("Не удалось изменить архив") { repo.archiveCard(id, archived) }
     }
 
     fun deleteCard(id: String) {
-        scope.launch {
-            repo.deleteCard(id)
-            scheduleSync()
-        }
+        mutate("Не удалось удалить список") { repo.deleteCard(id) }
     }
 
     fun addItem(cardId: String, title: String) {
-        scope.launch {
-            repo.addItem(cardId, title)
-            scheduleSync()
-        }
+        mutate("Не удалось добавить пункт") { repo.addItem(cardId, title) }
     }
 
     fun setItemChecked(id: String, checked: Boolean) {
-        scope.launch {
-            repo.setItemChecked(id, checked)
-            scheduleSync()
-        }
+        mutate("Не удалось отметить пункт") { repo.setItemChecked(id, checked) }
     }
 
     fun renameItem(id: String, title: String) {
-        scope.launch {
-            repo.renameItem(id, title)
-            scheduleSync()
-        }
+        mutate("Не удалось переименовать пункт") { repo.renameItem(id, title) }
     }
 
     fun deleteItem(id: String) {
-        scope.launch {
-            repo.deleteItem(id)
-            scheduleSync()
-        }
+        mutate("Не удалось удалить пункт") { repo.deleteItem(id) }
     }
 
     fun restoreItem(id: String) {
-        scope.launch {
-            repo.restoreItem(id)
-            scheduleSync()
-        }
+        mutate("Не удалось вернуть пункт") { repo.restoreItem(id) }
     }
 
     fun card(id: String): Flow<ShoppingCardWithItems?> = repo.card(id)

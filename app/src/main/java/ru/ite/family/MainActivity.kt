@@ -68,6 +68,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
+import ru.ite.family.util.isTaskMine
+import ru.ite.family.data.local.EventStatus
+import ru.ite.family.data.local.eventStatus
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.lock.LockScreen
@@ -185,7 +188,7 @@ class MainActivity : FragmentActivity() {
                     members.isNullOrEmpty() -> {
                         val joining by vm.syncing.collectAsState()
                         val peeking by vm.peeking.collectAsState()
-                        val joinError by vm.syncMessage.collectAsState()
+                        val joinError by vm.connectError.collectAsState()
                         val joinPeek by vm.joinPeek.collectAsState()
                         SetupScreen(
                             onSave = { adults, children -> vm.createFamily(adults, children) },
@@ -373,10 +376,9 @@ private fun FamilyRoot(vm: FamilyViewModel, nav: NavHostController) {
     val cards by vm.cards.collectAsState()
     val currentMember by vm.currentMember.collectAsState()
     // Бейдж — только точка «есть что показать на странице», без счётчика.
-    val activitiesBadge = todayEvents.any { it.event.status == "planned" }
+    val activitiesBadge = todayEvents.any { it.event.eventStatus == EventStatus.PLANNED }
     val tasksBadge = tasks.any { item ->
-        item.task.status == "open" &&
-            (item.assignees.isEmpty() || item.assignees.any { it.id == currentMember?.id })
+        item.task.status == "open" && isTaskMine(item, currentMember?.id)
     }
     val shoppingBadge = cards.any { it.card.status == "active" }
     val navColors = NavigationBarItemDefaults.colors(

@@ -29,8 +29,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +55,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.ite.family.util.taskIsOverdue
+import ru.ite.family.data.local.eventStatus
+import ru.ite.family.data.local.EventStatus
 import ru.ite.family.util.openAddressInMaps
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -172,34 +177,20 @@ fun EventRow(
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium,
                 )
-                if (event.status == "done") {
+                if (event.eventStatus != EventStatus.PLANNED) {
                     Spacer(Modifier.width(6.dp))
-                    Icon(
-                        Icons.Default.CheckCircle,
-                        contentDescription = "Состоялось",
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "Состоялось",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                } else if (event.status == "cancelled") {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Отменено",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    EventStatusBadge(event.eventStatus)
                 }
             }
             Text(
                 text = event.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                textDecoration = if (event.status == "cancelled") TextDecoration.LineThrough else null,
+                textDecoration = if (event.eventStatus == EventStatus.CANCELLED) {
+                    TextDecoration.LineThrough
+                } else {
+                    null
+                },
             )
             val details = listOfNotNull(
                 category?.name,
@@ -296,23 +287,16 @@ fun taskDueLabel(task: TaskEntity): String {
     return if (time != null) "$label, $time" else label
 }
 
-fun taskIsOverdue(task: TaskEntity): Boolean {
-    if (task.status != "open") return false
-    val due = task.dueDateEpochDay?.epochDayToLocalDate() ?: return false
-    val today = LocalDate.now()
-    return due.isBefore(today) || (due == today && task.dueTimeMinutes != null &&
-        task.dueTimeMinutes < java.time.LocalTime.now().hour * 60 + java.time.LocalTime.now().minute)
-}
-
 @Composable
 fun TaskRow(
     item: TaskWithAssignees,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
     compact: Boolean = false,
+    now: java.time.LocalDateTime = java.time.LocalDateTime.now(),
 ) {
     val task = item.task
-    val overdue = taskIsOverdue(task)
+    val overdue = taskIsOverdue(task, now)
     val titleStyle = if (compact) {
         MaterialTheme.typography.bodyLarge.copy(lineHeight = 18.sp)
     } else {
@@ -429,6 +413,20 @@ fun ConfirmDialog(
 // сам гасит её по таймеру, поэтому раньше срока её убираем мы и оставляем
 // `duration` в вызовах только как страховку (если хост заменят на штатный).
 private const val SNACKBAR_VISIBLE_MILLIS = 2_000L
+
+/**
+ * Плашка «Вернуть/Отменить»: одна на всё приложение, чтобы срок жизни и вид
+ * не расходились между экранами. Возвращает true, если человек нажал действие.
+ */
+suspend fun SnackbarHostState.showUndo(
+    message: String,
+    actionLabel: String = "Вернуть",
+): Boolean = showSnackbar(
+    message = message,
+    actionLabel = actionLabel,
+    withDismissAction = true,
+    duration = SnackbarDuration.Short,
+) == SnackbarResult.ActionPerformed
 
 @Composable
 fun FamilySnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {

@@ -75,6 +75,7 @@ class SyncManager(
     ): JoinResponse = mutex.withLock {
         val serverUrl = normalizeServerUrl(serverUrlRaw)
         require(serverUrl.isNotEmpty()) { "Укажите адрес сервера" }
+        requireSecureServerUrl(serverUrl)
         val response = api.join(
             serverUrl,
             JoinRequest(
@@ -141,6 +142,7 @@ class SyncManager(
     suspend fun peek(serverUrlRaw: String, inviteCode: String): PeekResponse {
         val serverUrl = normalizeServerUrl(serverUrlRaw)
         require(serverUrl.isNotEmpty()) { "Укажите адрес сервера" }
+        requireSecureServerUrl(serverUrl)
         return api.peek(serverUrl, inviteCode.trim())
     }
 
@@ -346,20 +348,6 @@ class SyncManager(
         val token = tokenStore.load() ?: error("Сервер не подключён")
         val state = dao.state() ?: error("Сервер не подключён")
         return api.downloadDocument(state.serverUrl, token, id)
-    }
-
-    suspend fun restoreDocument(id: String) = mutex.withLock {
-        val token = tokenStore.load() ?: error("Сервер не подключён")
-        val state = dao.state() ?: error("Сервер не подключён")
-        api.restoreDocument(state.serverUrl, token, id)
-        pullAll()
-    }
-
-    suspend fun restoreFolder(id: String) = mutex.withLock {
-        val token = tokenStore.load() ?: error("Сервер не подключён")
-        val state = dao.state() ?: error("Сервер не подключён")
-        api.restoreFolder(state.serverUrl, token, id)
-        pullAll()
     }
 
     suspend fun emptyTrash() = mutex.withLock {
@@ -645,6 +633,10 @@ class SyncManager(
     }
 
     private suspend fun applyChange(change: ChangeDto, pending: Boolean = false) {
+        // Локальная правка, ещё не ушедшая на сервер, важнее присланной версии:
+        // иначе pull молча затрёт ввод, а конфликт так и не появится. Строку
+        // пропускаем — следующий push увидит устаревшую ревизию и создаст конфликт.
+        if (!pending && locallyPending(change.entity, change.entityId)) return
         val data = change.data
         when (change.entity) {
             "member" -> {
@@ -948,6 +940,20 @@ class SyncManager(
             }
         }
     }
+
+    /** Есть ли у строки локальные правки, ещё не отправленные на сервер. */
+    private suspend fun locallyPending(entity: String, entityId: String): Boolean = when (entity) {
+        "member" -> dao.member(entityId)?.pendingSync
+        "category" -> dao.category(entityId)?.pendingSync
+        "task" -> dao.task(entityId)?.pendingSync
+        "event" -> dao.event(entityId)?.pendingSync
+        "shopping_card" -> dao.card(entityId)?.pendingSync
+        "shopping_item" -> dao.item(entityId)?.pendingSync
+        "folder" -> documentDao.folder(entityId)?.pendingSync
+        "document" -> documentDao.document(entityId)?.pendingSync
+        "tag" -> documentDao.tag(entityId)?.pendingSync
+        else -> null
+    } == true
 
     private suspend fun deleteLocal(entity: String, entityId: String) {
         when (entity) {

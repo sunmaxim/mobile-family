@@ -1,9 +1,11 @@
 package ru.ite.family.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Embedded
 import androidx.room.Junction
 import androidx.room.Relation
 
+@Immutable
 data class TaskWithAssignees(
     @Embedded val task: TaskEntity,
     @Relation(
@@ -18,6 +20,7 @@ data class TaskWithAssignees(
     val assignees: List<MemberEntity> = emptyList(),
 )
 
+@Immutable
 data class EventWithParticipants(
     @Embedded val event: EventEntity,
     @Relation(
@@ -32,6 +35,7 @@ data class EventWithParticipants(
     val participants: List<MemberEntity> = emptyList(),
 )
 
+@Immutable
 data class ShoppingCardWithItems(
     @Embedded val card: ShoppingCardEntity,
     @Relation(parentColumn = "id", entityColumn = "cardId")
@@ -45,6 +49,7 @@ data class ShoppingCardWithItems(
 val ShoppingCardWithItems.liveItems: List<ShoppingItemEntity>
     get() = items.filter { it.deletedAt == null }
 
+@Immutable
 data class DocumentWithTags(
     @Embedded val document: DocumentEntity,
     @Relation(

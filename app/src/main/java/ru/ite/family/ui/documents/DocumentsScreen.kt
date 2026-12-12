@@ -8,6 +8,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,9 +63,7 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,13 +78,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -109,6 +111,8 @@ import java.time.ZoneId
 import ru.ite.family.data.local.DocumentWithTags
 import ru.ite.family.data.local.FolderEntity
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.components.showUndo
+import ru.ite.family.ui.components.NameInputDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.SyncRefreshBox
@@ -126,6 +130,11 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var showTagCloud by rememberSaveable { mutableStateOf(false) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    // Системная «Назад» из корзины и поиска возвращает к списку, а не уводит
+    // со вкладки «Документы» (жалоба из ревью 12.12.2026).
+    BackHandler(enabled = showTrash || searchOpen) {
+        if (showTrash) showTrash = false else searchOpen = false
+    }
 
     val folderById = remember(folders) { folders.associateBy { it.id } }
     val currentFolder = currentFolderId?.let { folderById[it] }
@@ -147,25 +156,13 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     val deleteDocumentWithUndo: (DocumentWithTags) -> Unit = { item ->
         vm.deleteDocument(item.document.id)
         scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "Файл в корзине",
-                actionLabel = "Вернуть",
-                withDismissAction = true,
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) vm.restoreDocument(item.document.id)
+            if (snackbarHostState.showUndo("Файл в корзине")) vm.restoreDocument(item.document.id)
         }
     }
     val deleteFolderWithUndo: (FolderEntity) -> Unit = { folder ->
         vm.deleteFolder(folder.id)
         scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "Папка в корзине",
-                actionLabel = "Вернуть",
-                withDismissAction = true,
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) vm.restoreFolder(folder.id)
+            if (snackbarHostState.showUndo("Папка в корзине")) vm.restoreFolder(folder.id)
         }
     }
     // Лупа сразу ставит курсор в поле и открывает клавиатуру: иначе надо ещё раз
@@ -450,7 +447,11 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                         },
                         onMove = {
                             moveDialog = MoveDialogState(
-                                folders = folders.filter { it.id != folder.id },
+                                // Собственное поддерево целью быть не может:
+                                // репозиторий такой перенос всё равно отвергнет.
+                                folders = folders.filterNot {
+                                    it.id in subtreeIds(folders, folder.id)
+                                },
                                 initial = folder.parentId,
                                 onPick = { vm.moveFolder(folder.id, it) },
                             )
@@ -487,9 +488,11 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     }
 
     nameDialog?.let { state ->
-        NameDialog(
+        NameInputDialog(
             title = state.title,
             initial = state.initial,
+            label = "",
+            maxLength = MAX_NAME_LENGTH,
             onDismiss = { nameDialog = null },
             onConfirm = { name ->
                 state.onConfirm(name)
@@ -542,6 +545,9 @@ private const val DOCUMENT_TYPES =
     "application/pdf,image/jpeg,image/png," +
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document," +
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+/** Имя файла/папки: длиннее 200 символов всё равно неудобно и не влезает в карточку. */
+private const val MAX_NAME_LENGTH = 200
 
 private data class NameDialogState(
     val title: String,
@@ -797,45 +803,6 @@ private fun TrashRow(
 }
 
 @Composable
-private fun NameDialog(
-    title: String,
-    initial: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    var value by remember {
-        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
-    }
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboard?.show()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = value,
-                onValueChange = { value = it },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { if (value.text.isNotBlank()) onConfirm(value.text.trim()) },
-            ) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
-    )
-}
-
-@Composable
 private fun MoveDialog(
     folders: List<FolderEntity>,
     initial: String?,
@@ -1018,9 +985,23 @@ private fun TagCloudDialog(
 
 @Composable
 private fun ImageDialog(file: File, onDismiss: () -> Unit) {
-    val bitmap = remember(file.path) { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
+    // Декод фотографии 12 Мп в композиции — это ~48 МБ ARGB на главном потоке:
+    // OOM и фриз при открытии. Декодируем в IO и с уменьшением под экран.
+    var bitmap by remember(file.path) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(file.path) {
+        bitmap = withContext(Dispatchers.IO) { decodeBounded(file, 2048)?.asImageBitmap() }
+    }
     ZoomableImageDialog(bitmap = bitmap, contentDescription = "Документ", onDismiss = onDismiss)
 }
+
+/** Декод с шагом 2^N: в память попадает ~maxSide px, а не полный кадр камеры. */
+private fun decodeBounded(file: File, maxSide: Int): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) sample *= 2
+    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
 
 @Composable
 private fun PdfDialog(file: File, onDismiss: () -> Unit) {
@@ -1049,7 +1030,10 @@ private fun PdfDialog(file: File, onDismiss: () -> Unit) {
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                val bitmap = remember(page, renderer) { renderPdfPage(renderer, page) }
+                var bitmap by remember(page, renderer) { mutableStateOf<Bitmap?>(null) }
+                LaunchedEffect(page, renderer) {
+                    bitmap = withContext(Dispatchers.IO) { renderPdfPage(renderer, page) }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1079,9 +1063,10 @@ private fun PdfDialog(file: File, onDismiss: () -> Unit) {
                             )
                         },
                 ) {
-                    if (bitmap != null) {
+                    val pageBitmap = bitmap
+                    if (pageBitmap != null) {
                         Image(
-                            bitmap = bitmap.asImageBitmap(),
+                            bitmap = pageBitmap.asImageBitmap(),
                             contentDescription = "Страница ${page + 1}",
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1165,6 +1150,19 @@ private fun documentIcon(mime: String) = when {
 }
 
 private data class FolderOffline(val hasFiles: Boolean, val allDownloaded: Boolean)
+
+/** Сама папка и всё её поддерево — цели перемещения внутри себя запрещены. */
+private fun subtreeIds(folders: List<FolderEntity>, rootId: String): Set<String> {
+    val result = mutableSetOf(rootId)
+    var added = true
+    while (added) {
+        added = false
+        folders.forEach { folder ->
+            if (folder.parentId in result && result.add(folder.id)) added = true
+        }
+    }
+    return result
+}
 
 /** Офлайн-статус папки: все файлы внутри (с учётом вложенных) скачаны или нет. */
 private fun computeFolderOffline(

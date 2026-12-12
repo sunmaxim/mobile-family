@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,9 +58,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.UUID
+import ru.ite.family.util.weekdaysToMask
+import ru.ite.family.util.maskToWeekdays
+import ru.ite.family.ui.components.RepeatPicker
+import ru.ite.family.util.isTaskMine
 import ru.ite.family.data.local.MemberEntity
 import ru.ite.family.data.local.TaskEntity
 import ru.ite.family.data.local.TaskWithAssignees
@@ -73,7 +79,7 @@ import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.TaskRow
-import ru.ite.family.ui.components.taskIsOverdue
+import ru.ite.family.util.taskIsOverdue
 import ru.ite.family.util.relativeDayLabel
 import ru.ite.family.util.timeFormatter
 
@@ -108,14 +114,21 @@ fun TasksScreen(
     }
 
     val today = LocalDate.now()
-    val filtered = remember(tasks, filter, member?.id, today) {
+    // «Сейчас» тикает раз в минуту: иначе фильтр «Просроченные» кешируется на
+    // момент ввода, а строка уже красится по текущему времени.
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalDateTime.now()
+            delay(60_000)
+        }
+    }
+    val filtered = remember(tasks, filter, member?.id, today, now) {
         val active = tasks.filter { it.task.status == "open" }
         when (filter) {
-            TaskFilter.MY -> active.filter { item ->
-                item.assignees.isEmpty() || item.assignees.any { it.id == member?.id }
-            }
+            TaskFilter.MY -> active.filter { isTaskMine(it, member?.id) }
             TaskFilter.ALL -> active
-            TaskFilter.OVERDUE -> active.filter { taskIsOverdue(it.task) }
+            TaskFilter.OVERDUE -> active.filter { taskIsOverdue(it.task, now) }
             TaskFilter.NO_DATE -> active.filter { it.task.dueDateEpochDay == null }
             TaskFilter.ARCHIVE -> tasks.filter { it.task.status == "done" }
         }
@@ -436,79 +449,19 @@ private fun TaskEditorDialog(
                     }
                 }
                 item {
-                    Text("Повтор", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            "none" to "Нет",
-                            "weekly" to "Еженедельно",
-                            "monthly" to "Ежемесячно",
-                        ).forEach { (value, label) ->
-                            FilterChip(
-                                colors = familyFilterChipColors(),
-                                selected = repeatType == value,
-                                onClick = {
-                                    repeatType = value
-                                    if (value != "none") hasDue = true
-                                    if (value == "weekly" && weekdays.isEmpty()) {
-                                        weekdays = setOf(dueDate.dayOfWeek.value)
-                                    }
-                                    if (value == "monthly") monthlyDay = dueDate.dayOfMonth
-                                },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                }
-                if (repeatType == "weekly") {
-                    item {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
-                                .forEachIndexed { index, label ->
-                                    val day = index + 1
-                                    FilterChip(
-                                        colors = familyFilterChipColors(),
-                                        selected = day in weekdays,
-                                        onClick = {
-                                            weekdays = if (day in weekdays) {
-                                                weekdays - day
-                                            } else {
-                                                weekdays + day
-                                            }
-                                        },
-                                        label = { Text(label) },
-                                    )
-                                }
-                        }
-                    }
-                }
-                if (repeatType == "monthly") {
-                    item {
-                        FamilyTextField(
-                            value = monthlyDay.toString(),
-                            onValueChange = { value ->
-                                val parsed = value.filter { it.isDigit() }.take(2).toIntOrNull()
-                                if (parsed != null) monthlyDay = parsed.coerceIn(1, 31)
-                            },
-                            label = { Text("День месяца") },
-                            modifier = Modifier.width(160.dp),
-                            singleLine = true,
-                        )
-                    }
-                }
-                if (repeatType != "none") {
-                    item {
-                        Text(
-                            "Вхождения создаются на 6 месяцев вперёд",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    RepeatPicker(
+                        repeatType = repeatType,
+                        onRepeatType = { value ->
+                            repeatType = value
+                            if (value != "none") hasDue = true
+                        },
+                        weekdays = weekdays,
+                        onWeekdays = { weekdays = it },
+                        monthlyDay = monthlyDay,
+                        onMonthlyDay = { monthlyDay = it },
+                        seedWeekday = dueDate.dayOfWeek.value,
+                        seedMonthDay = dueDate.dayOfMonth,
+                    )
                 }
                 item {
                     Text("Приоритет", style = MaterialTheme.typography.labelLarge)
@@ -625,8 +578,3 @@ private fun TaskEditorDialog(
 }
 
 
-private fun maskToWeekdays(mask: Int): Set<Int> =
-    (1..7).filter { mask and (1 shl (it - 1)) != 0 }.toSet()
-
-private fun weekdaysToMask(days: Set<Int>): Int =
-    days.sumOf { 1 shl (it - 1) }

@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -25,10 +24,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.TextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,12 +40,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -57,7 +48,8 @@ import java.time.format.DateTimeFormatter
 import ru.ite.family.data.local.ShoppingCardWithItems
 import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
-import ru.ite.family.ui.components.FamilyTextField
+import ru.ite.family.ui.components.showUndo
+import ru.ite.family.ui.components.NameInputDialog
 import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
@@ -73,8 +65,8 @@ fun ShoppingScreen(
     onCreateHandled: () -> Unit = {},
 ) {
     val cards by vm.cards.collectAsState()
-    val active = cards.filter { it.card.status == "active" }
-    val archived = cards.filter { it.card.status == "archived" }
+    val active = remember(cards) { cards.filter { it.card.status == "active" } }
+    val archived = remember(cards) { cards.filter { it.card.status == "archived" } }
 
     var showCreate by remember { mutableStateOf(false) }
     var showArchive by remember { mutableStateOf(false) }
@@ -82,30 +74,19 @@ fun ShoppingScreen(
     var deleteCard by remember { mutableStateOf<ShoppingCardWithItems?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    // Архив открывается кнопкой; если в нём пусто, показываем активные.
-    val archiveView = showArchive && archived.isNotEmpty()
+    // Вкладка архива переключается только кнопкой: восстановление последнего
+    // списка не должно само выбрасывать обратно к активным.
+    val archiveView = showArchive
     val archiveWithUndo: (String) -> Unit = { id ->
         vm.archiveCard(id, true)
         scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "Список в архиве",
-                actionLabel = "Вернуть",
-                withDismissAction = true,
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) vm.archiveCard(id, false)
+            if (snackbarHostState.showUndo("Список в архиве")) vm.archiveCard(id, false)
         }
     }
     val restoreWithUndo: (String) -> Unit = { id ->
         vm.archiveCard(id, false)
         scope.launch {
-            val result = snackbarHostState.showSnackbar(
-                message = "Список возвращён",
-                actionLabel = "В архив",
-                withDismissAction = true,
-                duration = SnackbarDuration.Short,
-            )
-            if (result == SnackbarResult.ActionPerformed) vm.archiveCard(id, true)
+            if (snackbarHostState.showUndo("Список возвращён")) vm.archiveCard(id, true)
         }
     }
 
@@ -145,7 +126,7 @@ fun ShoppingScreen(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
-                    if (archived.isNotEmpty()) {
+                    if (archived.isNotEmpty() || showArchive) {
                         TextButton(onClick = { showArchive = !showArchive }) {
                             Text(if (showArchive) "К активным" else "Архив · ${archived.size}")
                         }
@@ -154,6 +135,9 @@ fun ShoppingScreen(
             }
 
             if (archiveView) {
+                if (archived.isEmpty()) {
+                    item { EmptyHint("В архиве пусто") }
+                }
                 items(archived, key = { it.card.id }) { card ->
                     ShoppingCardRow(
                         card = card,
@@ -283,66 +267,17 @@ private fun ShoppingCardRow(
 @Composable
 private fun CreateCardDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     val formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    // Имя по умолчанию с датой: чаще всего список создают под сегодняшние покупки,
+    // а не пишут название с нуля.
     val defaultTitle = remember { "Список ${LocalDate.now().format(formatter)}" }
-    // Курсор сразу в названии и клавиатура открыта: имя по умолчанию можно дописать
-    // или стереть, не разыскивая поле (инбокс, 05.12.2026).
-    var title by remember {
-        mutableStateOf(TextFieldValue(defaultTitle, TextRange(defaultTitle.length)))
-    }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                "Новый список",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        text = {
-            Column {
-                FamilyTextField(
-                    value = title,
-                    onValueChange = { value ->
-                        val text = value.text.take(MAX_CARD_TITLE)
-                        title = if (text == value.text) {
-                            value
-                        } else {
-                            TextFieldValue(text, TextRange(text.length))
-                        }
-                    },
-                    label = { Text("Название") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus),
-                )
-                if (title.text.length > MAX_CARD_TITLE - 40) {
-                    Text(
-                        "${title.text.length}/$MAX_CARD_TITLE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (title.text.length >= MAX_CARD_TITLE) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = title.text.isNotBlank(),
-                onClick = { onCreate(title.text.trim().take(MAX_CARD_TITLE)) },
-            ) { Text("Создать") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    NameInputDialog(
+        title = "Новый список",
+        initial = defaultTitle,
+        label = "Название",
+        maxLength = MAX_CARD_TITLE,
+        confirmText = "Создать",
+        onConfirm = onCreate,
+        onDismiss = onDismiss,
     )
 }
 
@@ -354,64 +289,13 @@ fun RenameCardDialog(
     heading: String = "Переименовать список",
     label: String = "Название",
 ) {
-    // Старое имя выделено целиком: набрал новое — сохранил, как в «Документах».
-    var title by remember(initial) {
-        mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length)))
-    }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(initial) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                heading,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        text = {
-            Column {
-                FamilyTextField(
-                    value = title,
-                    onValueChange = { value ->
-                        val text = value.text.take(MAX_CARD_TITLE)
-                        title = if (text == value.text) {
-                            value
-                        } else {
-                            TextFieldValue(text, TextRange(text.length))
-                        }
-                    },
-                    label = { Text(label) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus),
-                )
-                if (title.text.length > MAX_CARD_TITLE - 40) {
-                    Text(
-                        "${title.text.length}/$MAX_CARD_TITLE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (title.text.length >= MAX_CARD_TITLE) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = title.text.isNotBlank(),
-                onClick = { onRename(title.text.trim().take(MAX_CARD_TITLE)) },
-            ) { Text("Сохранить") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    NameInputDialog(
+        title = heading,
+        initial = initial,
+        label = label,
+        maxLength = MAX_CARD_TITLE,
+        onConfirm = onRename,
+        onDismiss = onDismiss,
     )
 }
 

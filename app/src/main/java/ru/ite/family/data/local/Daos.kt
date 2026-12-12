@@ -435,6 +435,14 @@ interface DocumentDao {
     @Query("SELECT * FROM folders WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
     fun observeTrashFolders(): Flow<List<FolderEntity>>
 
+    /** Все папки, включая удалённые: каскадное восстановление из корзины. */
+    @Query("SELECT * FROM folders")
+    suspend fun foldersIncludingDeleted(): List<FolderEntity>
+
+    /** Все файлы, включая удалённые: каскадное восстановление из корзины. */
+    @Query("SELECT * FROM documents")
+    suspend fun documentsIncludingDeleted(): List<DocumentEntity>
+
     @Query(
         "SELECT * FROM documents WHERE deletedAt IS NULL AND folderId IS :folderId " +
             "ORDER BY name",

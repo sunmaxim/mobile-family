@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -78,11 +80,15 @@ internal fun SwipeActionRow(
     var armed by remember { mutableIntStateOf(0) }
     val currentLeft by rememberUpdatedState(onSwipeLeft)
     val currentRight by rememberUpdatedState(onSwipeRight)
+    // Анимация возврата — отдельная задача: новый жест её отменяет, иначе
+    // анимация и палец пишут в dragX одновременно и строка дёргается.
+    var settleJob by remember { mutableStateOf<Job?>(null) }
 
     fun settleBack() {
+        settleJob?.cancel()
         val from = dragX
         armed = 0
-        scope.launch {
+        settleJob = scope.launch {
             animate(from, 0f, animationSpec = tween(durationMillis = 180)) { value, _ ->
                 dragX = value
             }
@@ -95,7 +101,10 @@ internal fun SwipeActionRow(
             .clip(RoundedCornerShape(14.dp))
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { armed = 0 },
+                    onDragStart = {
+                        settleJob?.cancel()
+                        armed = 0
+                    },
                     onDragEnd = {
                         val dx = dragX
                         settleBack()
