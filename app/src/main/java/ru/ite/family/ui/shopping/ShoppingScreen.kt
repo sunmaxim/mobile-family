@@ -26,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.TextField
@@ -59,6 +58,7 @@ import ru.ite.family.data.local.ShoppingCardWithItems
 import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
+import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.ConfirmDialog
 import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.SyncRefreshBox
@@ -117,7 +117,7 @@ fun ShoppingScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { FamilySnackbarHost(snackbarHostState) },
         floatingActionButton = {
             FloatingActionButton(onClick = { showCreate = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Новый список")

@@ -11,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,6 +77,7 @@ import ru.ite.family.data.local.ShoppingItemEntity
 import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTextField
+import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.SwipeActionRow
 import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.ConfirmDialog
@@ -137,7 +137,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
 
     Scaffold(
         modifier = Modifier.imePadding(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { FamilySnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {

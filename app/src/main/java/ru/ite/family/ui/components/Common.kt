@@ -29,9 +29,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +70,7 @@ import ru.ite.family.util.relativeDayLabel
 import ru.ite.family.util.toLocalDate
 import ru.ite.family.util.weekdayShort
 import ru.ite.family.util.toLocalDateTime
+import kotlinx.coroutines.delay
 
 @Composable
 fun MemberAvatar(member: MemberEntity, size: Dp = 38.dp, modifier: Modifier = Modifier) {
@@ -419,4 +423,21 @@ fun ConfirmDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
     )
+}
+
+// Плашка живёт 2 секунды, а не 4/10 с из `SnackbarDuration`: `SnackbarHost`
+// сам гасит её по таймеру, поэтому раньше срока её убираем мы и оставляем
+// `duration` в вызовах только как страховку (если хост заменят на штатный).
+private const val SNACKBAR_VISIBLE_MILLIS = 2_000L
+
+@Composable
+fun FamilySnackbarHost(hostState: SnackbarHostState, modifier: Modifier = Modifier) {
+    val data = hostState.currentSnackbarData
+    LaunchedEffect(data) {
+        if (data != null) {
+            delay(SNACKBAR_VISIBLE_MILLIS)
+            data.dismiss()
+        }
+    }
+    SnackbarHost(hostState, modifier)
 }

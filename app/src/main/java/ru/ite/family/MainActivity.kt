@@ -41,7 +41,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +69,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
 import ru.ite.family.ui.FamilyViewModel
+import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.lock.LockScreen
 import ru.ite.family.ui.activities.ActivitiesScreen
 import ru.ite.family.ui.settings.SettingsScreen
@@ -388,7 +388,7 @@ private fun FamilyRoot(vm: FamilyViewModel, nav: NavHostController) {
     )
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHost) },
+        snackbarHost = { FamilySnackbarHost(snackbarHost) },
         bottomBar = {
             if (route in topLevel) {
                 NavigationBar {

@@ -36,7 +36,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -63,6 +62,7 @@ import ru.ite.family.data.local.liveItems
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.activities.EventEditorDialog
 import ru.ite.family.ui.components.EmptyHint
+import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.EventRow
 import ru.ite.family.ui.components.MemberAvatar
 import ru.ite.family.ui.components.openFile
@@ -129,7 +129,7 @@ fun TodayScreen(
     val pendingItems = activeCards.sumOf { card -> card.liveItems.count { !it.checked } }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { FamilySnackbarHost(snackbarHostState) },
         floatingActionButton = {
             var menu by remember { mutableStateOf(false) }
             Column(horizontalAlignment = Alignment.End) {

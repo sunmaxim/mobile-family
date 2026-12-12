@@ -63,7 +63,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -111,6 +110,7 @@ import ru.ite.family.data.local.DocumentWithTags
 import ru.ite.family.data.local.FolderEntity
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.EmptyHint
+import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.ZoomableImageDialog
 import ru.ite.family.util.dayMonthYear
@@ -276,7 +276,7 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { FamilySnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (!searchOpen) {
                 var menu by remember { mutableStateOf(false) }

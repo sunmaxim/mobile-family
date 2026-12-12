@@ -55,7 +55,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -102,6 +101,7 @@ import ru.ite.family.data.local.MemberEntity
 import kotlinx.coroutines.launch
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilyTimePickerDialog
+import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.FamilyTextField
 import ru.ite.family.ui.components.ScheduleField
 import ru.ite.family.ui.components.familyFilterChipColors
@@ -240,7 +240,7 @@ fun ActivitiesScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { FamilySnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (!searchOpen) {
                 FloatingActionButton(onClick = {
