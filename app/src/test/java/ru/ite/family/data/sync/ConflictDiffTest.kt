@@ -5,7 +5,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -120,4 +123,45 @@ class ConflictDiffTest {
         assertFalse(ConflictDiff.deleted(""))
     }
 
+
+    @Test
+    fun contextShowsEntityAndEventDate() {
+        val json = """{"starts_at":"2026-12-12T10:00:00+03:00","all_day":false}"""
+        val text = ConflictDiff.context("event", json)
+        assertTrue("должно быть «Событие»: $text", text.startsWith("Событие · "))
+        assertTrue("должна быть дата и время: $text", text.contains("декабря") && text.contains("10:00"))
+    }
+
+    @Test
+    fun contextMarksAllDayEvent() {
+        val json = """{"starts_at":"2026-12-12T00:00:00+03:00","all_day":true}"""
+        assertTrue(ConflictDiff.context("event", json).endsWith("весь день"))
+    }
+
+    @Test
+    fun contextFallsBackToEntityLabel() {
+        assertEquals("Пункт покупок", ConflictDiff.context("shopping_item", null))
+        assertEquals("Тег", ConflictDiff.context("tag", "{}"))
+    }
+
+    @Test
+    fun sameContentIgnoresRevisionOnly() {
+        val local = """{"title":"Событие","starts_at":"2026-06-10T10:00:00+03:00","deleted_at":null}"""
+        val server = """{"title":"Событие","starts_at":"2026-06-10T10:00:00+03:00","deleted_at":null}"""
+        assertTrue(ConflictDiff.sameContent(local, server))
+    }
+
+    @Test
+    fun sameContentFalseWhenValuesDiffer() {
+        val local = """{"title":"Событие","starts_at":"2026-06-10T10:00:00+03:00"}"""
+        val server = """{"title":"Событие","starts_at":"2026-06-11T10:00:00+03:00"}"""
+        assertFalse(ConflictDiff.sameContent(local, server))
+    }
+
+    @Test
+    fun sameContentFalseForDeletionMismatch() {
+        val local = """{"title":"Событие","deleted_at":null}"""
+        val server = """{"title":"Событие","deleted_at":"2026-12-13T10:00:00+03:00"}"""
+        assertFalse(ConflictDiff.sameContent(local, server))
+    }
 }

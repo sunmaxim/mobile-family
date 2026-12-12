@@ -70,6 +70,61 @@ object ConflictDiff {
         "kind" to "Тип",
     )
 
+    private val entityLabels = mapOf(
+        "event" to "Событие",
+        "task" to "Задача",
+        "shopping_card" to "Список покупок",
+        "shopping_item" to "Пункт покупок",
+        "member" to "Участник",
+        "category" to "Категория",
+        "document" to "Файл",
+        "folder" to "Папка",
+        "tag" to "Тег",
+    )
+
+    /**
+     * Подпись под заголовком конфликта: что это за запись и когда она происходит.
+     * Без неё несколько конфликтов одного события выглядели одинаково.
+     */
+    fun context(entity: String, json: String?): String {
+        val label = entityLabels[entity] ?: entity
+        val obj = parseObject(json) ?: return label
+        val details = when (entity) {
+            "event" -> {
+                val when_ = obj["starts_at"]?.let { format("starts_at", it) }
+                val allDay = (obj["all_day"] as? JsonPrimitive)?.booleanOrNull == true
+                when {
+                    when_ == null -> null
+                    allDay -> "$when_ · весь день"
+                    else -> when_
+                }
+            }
+            "task" -> {
+                val date = obj["due_date"]?.let { format("due_date", it) }
+                val time = obj["due_time"]?.let { format("due_time", it) }
+                when {
+                    date == null -> null
+                    time == null -> "до $date"
+                    else -> "до $date, $time"
+                }
+            }
+            else -> null
+        }
+        return if (details.isNullOrBlank()) label else "$label · $details"
+    }
+
+    /**
+     * Содержимое совпадает, различается только ревизия/служебные поля.
+     * Такой конфликт не нужно показывать: серии событий пересоздают вхождения,
+     * и одинаковые данные приходят с новой ревизией (жалоба 13.12: «3 конфликта,
+     * непонятно что»).
+     */
+    fun sameContent(localJson: String?, serverJson: String?): Boolean {
+        if (localJson.isNullOrBlank() || serverJson.isNullOrBlank()) return false
+        return fields(localJson, serverJson).isEmpty() &&
+            deleted(localJson) == deleted(serverJson)
+    }
+
     /** Запись помечена удалённой: deleted_at не null. */
     fun deleted(json: String?): Boolean {
         val obj = parseObject(json) ?: return false

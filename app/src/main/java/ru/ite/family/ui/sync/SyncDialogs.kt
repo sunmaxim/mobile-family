@@ -522,6 +522,14 @@ private fun ConflictCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
+            Text(
+                ConflictDiff.context(
+                    conflict.entity,
+                    conflict.serverJson.ifBlank { conflict.localJson },
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             if (localDeleted || serverDeleted || fields.isEmpty()) {
                 Text(
@@ -533,7 +541,8 @@ private fun ConflictCard(
                         localDeleted && serverDeleted ->
                             "Удалено и на телефоне, и на сервере."
                         else ->
-                            "По полям различий нет — выберите версию целиком."
+                            "Содержимое совпадает, различается только версия — " +
+                                "можно выбрать любую."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -182,6 +182,13 @@ class SyncManager(
                 if (local?.op == "delete" && retriedDeletes.add(key)) {
                     // Локальное удаление важнее ревизии: повторяем с ревизией сервера.
                     setSync(conflict.entity, conflict.entityId, conflict.revision, pending = true)
+                } else if (
+                    local != null &&
+                    ConflictDiff.sameContent(local.data?.toString(), conflict.server?.toString())
+                ) {
+                    // Данные те же, отличается только ревизия (пересоздание серии):
+                    // молча принимаем серверную ревизию, конфликт не показываем.
+                    ack(conflict.entity, conflict.entityId, conflict.revision)
                 } else {
                     saveConflict(conflict, local)
                     ack(conflict.entity, conflict.entityId, local?.baseRevision ?: 0)
