@@ -1,5 +1,9 @@
 package ru.ite.family.ui.shopping
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -268,7 +272,25 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                 item { EmptyHint("Список пуст. Добавьте первый пункт.") }
             } else {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                    Column {
+                    // Отмеченный пункт уезжает вниз списка (сортировка по checked):
+                    // без animateItem он прыгает на новое место мгновенно.
+                    Column(
+                        Modifier.animateItem(
+                            placementSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ),
+                    ) {
+                    val titleColor by animateColorAsState(
+                        targetValue = if (item.checked) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        animationSpec = tween(durationMillis = 220),
+                        label = "shoppingItemTitleColor",
+                    )
                     if (index > 0) {
                         HorizontalDivider(
                             thickness = 1.dp,
@@ -354,11 +376,7 @@ fun ShoppingCardScreen(vm: FamilyViewModel, cardId: String, onBack: () -> Unit) 
                                     .clickable { startEdit(item) },
                                 style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 20.sp),
                                 textDecoration = if (item.checked) TextDecoration.LineThrough else null,
-                                color = if (item.checked) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                color = titleColor,
                             )
                         }
                         // Не удаляем кнопку совсем: бледная красная корзина — подсказка,
