@@ -18,6 +18,12 @@ import ru.ite.family.data.local.FolderEntity
 import ru.ite.family.data.local.TagEntity
 import ru.ite.family.data.logs.ClientLogs
 import ru.ite.family.data.sync.SyncManager
+import ru.ite.family.util.EXPORT_ROOT
+import ru.ite.family.util.exportFileName
+import ru.ite.family.util.exportSubtree
+import ru.ite.family.util.extensionForMime
+import ru.ite.family.util.mimeForName
+import ru.ite.family.util.saveDocumentToDownloads
 
 /** Документы: папки, корзина, теги, загрузка и скачивание файлов. */
 internal class DocumentsController(
@@ -101,6 +107,70 @@ internal class DocumentsController(
                     runCatching { File(path).delete() }
                 }
                 repo.setDocumentPath(id, null)
+            }
+        }
+    }
+
+    /**
+     * Выгрузить папку (с вложенными) в `Downloads/Семья/<путь>`: файлы с расширением
+     * по mime, без перезаписи одноимённых внутри выгрузки. Локальные копии берём с диска,
+     * остальное — с сервера; ошибка одного файла не отменяет остальные.
+     */
+    fun exportFolder(folderId: String) {
+        scope.launch {
+            onMessage("Скачиваю папку…")
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val subtree = exportSubtree(repo.activeFolders(), folderId)
+                        ?: error("Папка не найдена")
+                    val rootPath = subtree.firstOrNull { it.first == folderId }?.second ?: ""
+                    var total = 0
+                    var saved = 0
+                    var lastError: String? = null
+                    val usedByDir = mutableMapOf<String, MutableSet<String>>()
+                    for ((id, path) in subtree) {
+                        for (document in repo.documentsInFolder(id)) {
+                            total++
+                            runCatching {
+                                val bytes = document.localPath
+                                    ?.let { File(it) }
+                                    ?.takeIf { it.exists() }
+                                    ?.readBytes()
+                                    ?: sync.downloadDocument(document.id)
+                                val used = usedByDir.getOrPut(path) { mutableSetOf() }
+                                val fileName = exportFileName(document.name, document.mime, used)
+                                saveDocumentToDownloads(app, path, fileName, document.mime, bytes)
+                                saved++
+                            }.onFailure { error ->
+                                lastError = error.message
+                                logs.error(
+                                    "documents",
+                                    "Не удалось сохранить документ ${document.name}",
+                                    error,
+                                    "export",
+                                )
+                            }
+                        }
+                    }
+                    ExportOutcome(total, saved, rootPath, lastError)
+                }
+            }
+            result.onFailure { error ->
+                logs.error("documents", "Не удалось скачать папку", error, "export")
+                onMessage(error.message ?: "Не удалось скачать папку")
+            }.onSuccess { outcome ->
+                val target = "Downloads/$EXPORT_ROOT/${outcome.rootPath}"
+                when {
+                    outcome.total == 0 -> onMessage("В папке нет файлов")
+                    outcome.saved == outcome.total ->
+                        onMessage("Сохранено файлов: ${outcome.saved} → $target")
+                    outcome.saved > 0 ->
+                        onMessage("Сохранено ${outcome.saved} из ${outcome.total}; остальные не скачались")
+                    else -> onMessage(
+                        "Не удалось скачать папку" +
+                            (outcome.lastError?.let { ": $it" } ?: ""),
+                    )
+                }
             }
         }
     }
@@ -223,22 +293,11 @@ internal class DocumentsController(
         }
     }
 
-    private fun extensionForMime(mime: String): String = when (mime) {
-        "application/pdf" -> "pdf"
-        "image/jpeg" -> "jpg"
-        "image/png" -> "png"
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
-        else -> ""
-    }
-
-    private fun mimeForName(name: String): String? =
-        when (name.substringAfterLast('.', "").lowercase()) {
-            "pdf" -> "application/pdf"
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            else -> null
-        }
 }
+
+private data class ExportOutcome(
+    val total: Int,
+    val saved: Int,
+    val rootPath: String,
+    val lastError: String?,
+)

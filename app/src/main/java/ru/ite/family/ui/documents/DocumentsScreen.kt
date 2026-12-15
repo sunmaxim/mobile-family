@@ -185,6 +185,33 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     // Фото документа сразу в открытую папку: камера пишет во временный файл,
     // дальше это обычная загрузка документа.
     var photoUri by remember { mutableStateOf<Uri?>(null) }
+    // На Android 8–9 запись в общую Downloads требует разрешения; на 10+ MediaStore
+    // пишет без него. Запрос показываем только перед первой выгрузкой папки.
+    var pendingExportFolderId by remember { mutableStateOf<String?>(null) }
+    val storagePermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val id = pendingExportFolderId
+        pendingExportFolderId = null
+        if (granted && id != null) {
+            vm.exportFolder(id)
+        } else if (id != null) {
+            vm.showMessage("Без разрешения на память папку не сохранить в Downloads")
+        }
+    }
+    fun exportFolder(id: String) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingExportFolderId = id
+            storagePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            vm.exportFolder(id)
+        }
+    }
     val camera = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.TakePicture(),
     ) { ok ->
@@ -440,6 +467,7 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                         folder = folder,
                         offline = folderOffline[folder.id],
                         onOpen = { currentFolderId = folder.id },
+                        onExport = { exportFolder(folder.id) },
                         onRename = {
                             nameDialog = NameDialogState("Имя папки", folder.name) {
                                 vm.renameFolder(folder.id, it)
@@ -566,6 +594,7 @@ private fun FolderRow(
     folder: FolderEntity,
     offline: FolderOffline?,
     onOpen: () -> Unit,
+    onExport: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
@@ -615,6 +644,10 @@ private fun FolderRow(
                 Icon(Icons.Default.MoreVert, contentDescription = "Действия")
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text("Скачать в Downloads") },
+                    onClick = { menu = false; onExport() },
+                )
                 DropdownMenuItem(text = { Text("Переименовать") }, onClick = { menu = false; onRename() })
                 DropdownMenuItem(text = { Text("Переместить") }, onClick = { menu = false; onMove() })
                 DropdownMenuItem(

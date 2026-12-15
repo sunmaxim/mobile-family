@@ -76,6 +76,11 @@ class FamilyRepository(private val db: FamilyDatabase) {
 
     suspend fun folder(id: String): FolderEntity? = documentDao.folder(id)
 
+    suspend fun activeFolders(): List<FolderEntity> = documentDao.folders()
+
+    suspend fun documentsInFolder(folderId: String?): List<DocumentEntity> =
+        documentDao.documentsIn(folderId)
+
     suspend fun documentItem(id: String): DocumentEntity? = documentDao.document(id)
 
     suspend fun documentTags(id: String): List<String> =
