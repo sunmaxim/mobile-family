@@ -315,33 +315,64 @@ class SyncManager(
             runCatching {
                 val file = File(path)
                 if (!file.exists()) return@runCatching
+                val bytes = file.readBytes()
                 val tags = documentDao.documentTags(document.id)
                     .mapNotNull { documentDao.tag(it.tagId)?.name }
-                val uploaded = api.uploadDocument(
-                    serverUrl = state.serverUrl,
-                    token = token,
-                    documentId = document.id,
-                    folderId = document.folderId,
-                    name = document.name,
-                    mime = document.mime,
-                    filename = file.name,
-                    tags = tags,
-                    bytes = file.readBytes(),
-                )
-                documentDao.ackUpload(document.id, document.revision)
-                // sha256/размер/тип приходят с сервера: без них следующая правка
-                // метаданных выглядит как конфликт по sha256.
+                val uploaded = if (document.revision > 0) {
+                    // Правка существующего TXT: сервер знает документ, меняем байты.
+                    api.updateDocumentContent(
+                        serverUrl = state.serverUrl,
+                        token = token,
+                        documentId = document.id,
+                        baseRevision = document.revision,
+                        filename = file.name,
+                        bytes = bytes,
+                    )
+                } else {
+                    api.uploadDocument(
+                        serverUrl = state.serverUrl,
+                        token = token,
+                        documentId = document.id,
+                        folderId = document.folderId,
+                        name = document.name,
+                        mime = document.mime,
+                        filename = file.name,
+                        tags = tags,
+                        bytes = bytes,
+                    )
+                }
+                documentDao.ackUpload(document.id, uploaded.revision)
+                // Перечитали строку: пока шла загрузка, файл могли успеть
+                // поправить в редакторе — тогда правка остаётся в очереди.
+                val current = documentDao.document(document.id) ?: document
+                val changedMeanwhile = current.updatedAt != document.updatedAt ||
+                    current.localPath != document.localPath
                 documentDao.upsertDocument(
-                    document.copy(
-                        pendingUpload = false,
-                        pendingSync = false,
-                        mime = uploaded.mime.ifBlank { document.mime },
-                        size = if (uploaded.size > 0) uploaded.size else document.size,
-                        sha256 = uploaded.sha256,
-                        // Ревизия нужна сразу: иначе первая же правка метаданных
-                        // уйдёт с base_revision=0 и сервер ответит конфликтом.
-                        revision = uploaded.revision,
-                    ),
+                    if (changedMeanwhile) {
+                        current.copy(
+                            pendingUpload = true,
+                            mime = uploaded.mime.ifBlank { current.mime },
+                            revision = uploaded.revision,
+                        )
+                    } else {
+                        current.copy(
+                            pendingUpload = false,
+                            pendingSync = false,
+                            mime = uploaded.mime.ifBlank { document.mime },
+                            size = if (uploaded.size > 0) uploaded.size else document.size,
+                            sha256 = uploaded.sha256,
+                            // Ревизия нужна сразу: иначе первая же правка
+                            // метаданных уйдёт с base_revision=0 и сервер ответит конфликтом.
+                            revision = uploaded.revision,
+                        )
+                    },
+                )
+            }.onFailure { error ->
+                clientLogs.error(
+                    "documents",
+                    "Не удалось выгрузить файл ${document.name}",
+                    error,
+                    "upload",
                 )
             }
         }
@@ -848,6 +879,13 @@ class SyncManager(
                     return
                 }
                 val dto = api.json.decodeFromJsonElement<DocumentDto>(data)
+                // Содержимое файла поменялось (TXT правили на другом телефоне):
+                // старая локальная копия несёт прежний текст — убираем её.
+                // Несохранённую правку (pendingUpload) не трогаем.
+                val staleCopy = existing?.let { prev ->
+                    prev.localPath?.takeIf { !prev.pendingUpload && prev.sha256 != dto.sha256 }
+                }
+                if (staleCopy != null) runCatching { File(staleCopy).delete() }
                 documentDao.upsertDocument(
                     DocumentEntity(
                         id = dto.id,
@@ -856,7 +894,7 @@ class SyncManager(
                         mime = dto.mime,
                         size = dto.size,
                         sha256 = dto.sha256,
-                        localPath = existing?.localPath,
+                        localPath = if (staleCopy != null) null else existing?.localPath,
                         pendingUpload = existing?.pendingUpload ?: false,
                         revision = change.revision,
                         pendingSync = pending,

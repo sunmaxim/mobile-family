@@ -427,7 +427,7 @@ private fun FamilyRoot(vm: FamilyViewModel, nav: NavHostController) {
                         selected = route == Dest.DOCUMENTS,
                         onClick = { nav.navigateToTop(Dest.DOCUMENTS) },
                         icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        label = { Text("Документы", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
+                        label = { Text("Файлы", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         colors = navColors,
                     )
                     NavigationBarItem(

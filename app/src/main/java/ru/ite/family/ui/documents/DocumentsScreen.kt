@@ -41,11 +41,9 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Restore
@@ -117,7 +115,10 @@ import ru.ite.family.ui.components.EmptyHint
 import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.ui.components.SyncRefreshBox
 import ru.ite.family.ui.components.ZoomableImageDialog
+import ru.ite.family.ui.components.documentIcon
 import ru.ite.family.util.dayMonthYear
+import ru.ite.family.util.documentDisplayName
+import ru.ite.family.util.isPlainText
 
 @Composable
 fun DocumentsScreen(vm: FamilyViewModel) {
@@ -130,6 +131,8 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var showTagCloud by rememberSaveable { mutableStateOf(false) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    // Открытый в редакторе TXT: полноэкранный диалог поверх списка файлов.
+    var editingDocumentId by rememberSaveable { mutableStateOf<String?>(null) }
     // Системная «Назад» из корзины и поиска возвращает к списку, а не уводит
     // со вкладки «Документы» (жалоба из ревью 12.12.2026).
     BackHandler(enabled = showTrash || searchOpen) {
@@ -247,6 +250,10 @@ fun DocumentsScreen(vm: FamilyViewModel) {
     }
 
     fun openDocument(item: DocumentWithTags) {
+        if (isPlainText(item.document.mime)) {
+            editingDocumentId = item.document.id
+            return
+        }
         vm.downloadDocument(item.document.id) { file ->
             when {
                 item.document.mime.startsWith("image/") -> previewImage = file
@@ -316,6 +323,18 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                                     initial = "",
                                 ) { name ->
                                     vm.createFolder(currentFolderId, name)
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Текстовый файл") },
+                            leadingIcon = { Icon(Icons.Default.NoteAdd, contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                nameDialog = NameDialogState("Новый текстовый файл", "Заметка") { name ->
+                                    vm.createTextDocument(currentFolderId, name) { id ->
+                                        editingDocumentId = id
+                                    }
                                 }
                             },
                         )
@@ -396,7 +415,7 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                     } else {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "Документы",
+                                "Файлы",
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -434,7 +453,11 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                             onDownload = { vm.downloadDocument(item.document.id) { } },
                             onRemoveDownload = { vm.removeDocumentDownload(item.document.id) },
                             onRename = {
-                                nameDialog = NameDialogState("Имя файла", item.document.name) {
+                                val display = documentDisplayName(
+                                    item.document.name,
+                                    item.document.mime,
+                                )
+                                nameDialog = NameDialogState("Имя файла", display) {
                                     vm.renameDocument(item.document.id, it)
                                 }
                             },
@@ -494,7 +517,11 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                         onDownload = { vm.downloadDocument(item.document.id) { } },
                         onRemoveDownload = { vm.removeDocumentDownload(item.document.id) },
                         onRename = {
-                            nameDialog = NameDialogState("Имя файла", item.document.name) {
+                            val display = documentDisplayName(
+                                item.document.name,
+                                item.document.mime,
+                            )
+                            nameDialog = NameDialogState("Имя файла", display) {
                                 vm.renameDocument(item.document.id, it)
                             }
                         },
@@ -567,12 +594,16 @@ fun DocumentsScreen(vm: FamilyViewModel) {
 
     previewImage?.let { file -> ImageDialog(file) { previewImage = null } }
     pdfFile?.let { file -> PdfDialog(file) { pdfFile = null } }
+    editingDocumentId?.let { id ->
+        TextEditorDialog(vm = vm, documentId = id, onClose = { editingDocumentId = null })
+    }
 }
 
 private const val DOCUMENT_TYPES =
     "application/pdf,image/jpeg,image/png," +
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document," +
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet," +
+        "text/plain"
 
 /** Имя файла/папки: длиннее 200 символов всё равно неудобно и не влезает в карточку. */
 private const val MAX_NAME_LENGTH = 200
@@ -687,7 +718,11 @@ private fun DocumentRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(document.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(
+                documentDisplayName(document.name, document.mime),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
             Text(
                 buildString {
                     append(formatSize(document.size))
@@ -795,7 +830,7 @@ private fun TrashContent(
             }
             items(documents, key = { "trash-doc-${it.document.id}" }) { item ->
                 TrashRow(
-                    title = item.document.name,
+                    title = documentDisplayName(item.document.name, item.document.mime),
                     subtitle = "Файл · удалён ${item.document.deletedAt?.toDateLabel().orEmpty()}",
                     icon = documentIcon(item.document.mime),
                     onRestore = { vm.restoreDocument(item.document.id) },
@@ -1174,13 +1209,6 @@ private fun renderPdfPage(renderer: PdfRenderer, index: Int): Bitmap? = runCatch
         bitmap
     }
 }.getOrNull()
-
-private fun documentIcon(mime: String) = when {
-    mime.startsWith("image/") -> Icons.Default.Image
-    mime == "application/pdf" -> Icons.Default.Description
-    mime.startsWith("application/vnd.openxmlformats") -> Icons.Default.Description
-    else -> Icons.Default.InsertDriveFile
-}
 
 private data class FolderOffline(val hasFiles: Boolean, val allDownloaded: Boolean)
 

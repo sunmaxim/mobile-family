@@ -179,6 +179,28 @@ class FamilyApi(
         execute(request) { text -> json.decodeFromString<DocumentDto>(text) }
     }
 
+    /** Замена содержимого существующего TXT (правка в редакторе). */
+    suspend fun updateDocumentContent(
+        serverUrl: String,
+        token: String,
+        documentId: String,
+        baseRevision: Long,
+        filename: String,
+        bytes: ByteArray,
+    ): DocumentDto = withContext(Dispatchers.IO) {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", filename, bytes.toRequestBody("text/plain".toMediaType()))
+            .addFormDataPart("base_revision", baseRevision.toString())
+            .build()
+        val request = Request.Builder()
+            .url("$serverUrl/api/v1/documents/$documentId/content")
+            .header("Authorization", "Bearer $token")
+            .put(body)
+            .build()
+        execute(request) { text -> json.decodeFromString<DocumentDto>(text) }
+    }
+
     suspend fun downloadDocument(
         serverUrl: String,
         token: String,

@@ -13,34 +13,6 @@ import ru.ite.family.data.local.FolderEntity
 /** Корневая папка экспорта в Downloads: `Downloads/Семья/<путь папки>`. */
 internal const val EXPORT_ROOT = "Семья"
 
-internal fun extensionForMime(mime: String): String = when (mime) {
-    "application/pdf" -> "pdf"
-    "image/jpeg" -> "jpg"
-    "image/png" -> "png"
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
-    else -> ""
-}
-
-internal fun mimeForName(name: String): String? =
-    when (name.substringAfterLast('.', "").lowercase()) {
-        "pdf" -> "application/pdf"
-        "jpg", "jpeg" -> "image/jpeg"
-        "png" -> "image/png"
-        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        else -> null
-    }
-
-/** Имя документа в базе может быть без расширения (его хранит mime) — добавляем для Downloads. */
-internal fun withExportExtension(name: String, mime: String): String {
-    val ext = extensionForMime(mime)
-    if (ext.isEmpty()) return name
-    val lower = name.lowercase()
-    if (lower.endsWith(".$ext") || (mime == "image/jpeg" && lower.endsWith(".jpeg"))) return name
-    return "$name.$ext"
-}
-
 /** Уникальное имя в пределах одной выгружаемой папки: «фото (2).jpg». */
 internal fun uniqueExportName(base: String, used: MutableSet<String>): String {
     var candidate = base

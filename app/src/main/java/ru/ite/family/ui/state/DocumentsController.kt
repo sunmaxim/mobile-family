@@ -22,6 +22,7 @@ import ru.ite.family.util.EXPORT_ROOT
 import ru.ite.family.util.exportFileName
 import ru.ite.family.util.exportSubtree
 import ru.ite.family.util.extensionForMime
+import ru.ite.family.util.isPlainText
 import ru.ite.family.util.mimeForName
 import ru.ite.family.util.saveDocumentToDownloads
 
@@ -198,7 +199,7 @@ internal class DocumentsController(
                     if (mime == null || mime == "application/octet-stream") {
                         mime = mimeForName(displayName)
                     }
-                    if (mime == null) error("Только PDF, JPG, PNG, DOCX или XLSX")
+                    if (mime == null) error("Только PDF, JPG, PNG, DOCX, XLSX или TXT")
                     val dir = File(app.filesDir, "documents_upload").apply { mkdirs() }
                     // Сервер сверяет расширение с MIME — расширение должно дожить до отправки.
                     val extension = displayName.substringAfterLast('.', "")
@@ -268,6 +269,98 @@ internal class DocumentsController(
                 }.getOrNull()
             }
             file?.let(onReady)
+        }
+    }
+
+    /** Новый пустой TXT в текущей папке: локально, дальше редактор и синк. */
+    fun createTextDocument(folderId: String?, name: String, onCreated: (String) -> Unit) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val clean = name.trim().take(200).ifBlank { "Новый файл" }
+                    val dir = File(app.filesDir, "documents_local").apply { mkdirs() }
+                    val local = File(dir, "text-${java.util.UUID.randomUUID()}.txt")
+                    local.writeBytes(ByteArray(0))
+                    repo.addLocalDocument(
+                        folderId = folderId,
+                        name = clean,
+                        mime = "text/plain",
+                        size = 0,
+                        localPath = local.absolutePath,
+                    )
+                }
+            }
+            result.onSuccess { document ->
+                requestSync()
+                onCreated(document.id)
+            }.onFailure { error ->
+                logs.error("documents", "Не удалось создать текстовый файл", error, "createText")
+                onMessage(error.message ?: "Не удалось создать файл")
+            }
+        }
+    }
+
+    /** Текст файла для редактора: локальная копия, иначе скачиваем с сервера. */
+    fun loadTextDocument(
+        id: String,
+        onLoaded: (String) -> Unit,
+        onError: (String) -> Unit = { },
+    ) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val document = repo.documentItem(id) ?: error("Файл не найден")
+                    if (!isPlainText(document.mime)) error("Файл не текстовый")
+                    val local = document.localPath?.let { File(it) }?.takeIf { it.exists() }
+                    val file = local ?: run {
+                        val bytes = sync.downloadDocument(id)
+                        val dir = File(app.filesDir, "documents").apply { mkdirs() }
+                        val target = File(dir, "$id.txt")
+                        target.writeBytes(bytes)
+                        repo.setDocumentPath(id, target.absolutePath)
+                        target
+                    }
+                    file.readBytes().toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                }
+            }
+            result.onSuccess(onLoaded).onFailure { error ->
+                val message = error.message ?: "Не удалось открыть файл"
+                logs.error("documents", "Не удалось открыть текстовый файл", error, "loadText")
+                onMessage(message)
+                onError(message)
+            }
+        }
+    }
+
+    /** Сохранить правку TXT: локальный файл, очередь выгрузки, синк. */
+    fun saveTextDocument(
+        id: String,
+        text: String,
+        onSaved: () -> Unit,
+        onError: (String) -> Unit = { },
+    ) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val document = repo.documentItem(id) ?: error("Файл не найден")
+                    val bytes = text.toByteArray(Charsets.UTF_8)
+                    if (bytes.size > 10 * 1024 * 1024) error("Файл больше 10 МБ")
+                    val file = document.localPath?.let { File(it) }
+                        ?: File(File(app.filesDir, "documents").apply { mkdirs() }, "$id.txt")
+                    file.parentFile?.mkdirs()
+                    file.writeBytes(bytes)
+                    repo.markDocumentEdited(id, file.absolutePath, bytes.size.toLong())
+                }
+            }
+            result.onSuccess {
+                requestSync()
+                onSaved()
+            }.onFailure { error ->
+                val message = error.message ?: "Не удалось сохранить файл"
+                logs.error("documents", "Не удалось сохранить текстовый файл", error, "saveText")
+                onMessage(message)
+                onError(message)
+            }
         }
     }
 

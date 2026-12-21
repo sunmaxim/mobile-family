@@ -284,6 +284,19 @@ class FamilyRepository(private val db: FamilyDatabase) {
     suspend fun setDocumentPath(id: String, path: String?) =
         documentDao.setLocalPath(id, path)
 
+    /** Текст сохранён в редакторе: файл и размер новые, содержимое ждёт выгрузки. */
+    suspend fun markDocumentEdited(id: String, localPath: String, size: Long) {
+        val document = documentDao.document(id) ?: return
+        documentDao.upsertDocument(
+            document.copy(
+                localPath = localPath,
+                size = size,
+                pendingUpload = true,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
     /** Сколько объектов уйдёт в корзину вместе с папкой — для предупреждения. */
     suspend fun folderContentsCount(id: String): Pair<Int, Int> {
         val all = documentDao.folders()

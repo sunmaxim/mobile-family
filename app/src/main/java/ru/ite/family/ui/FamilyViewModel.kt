@@ -193,6 +193,23 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
         suggestedName: String? = null,
         onDone: () -> Unit = { },
     ) = docs.uploadDocument(uri, folderId, suggestedName, onDone)
+
+    fun createTextDocument(folderId: String?, name: String, onCreated: (String) -> Unit) =
+        docs.createTextDocument(folderId, name, onCreated)
+
+    fun loadTextDocument(
+        id: String,
+        onLoaded: (String) -> Unit,
+        onError: (String) -> Unit = { },
+    ) = docs.loadTextDocument(id, onLoaded, onError)
+
+    fun saveTextDocument(
+        id: String,
+        text: String,
+        onSaved: () -> Unit,
+        onError: (String) -> Unit = { },
+    ) = docs.saveTextDocument(id, text, onSaved, onError)
+
     fun downloadDocument(id: String, onReady: (File) -> Unit) = docs.downloadDocument(id, onReady)
     fun restoreDocument(id: String) = docs.restoreDocument(id)
     fun restoreFolder(id: String) = docs.restoreFolder(id)
