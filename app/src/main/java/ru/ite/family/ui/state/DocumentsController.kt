@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ite.family.data.FamilyRepository
+import ru.ite.family.data.local.DocumentEntity
 import ru.ite.family.data.local.DocumentWithTags
 import ru.ite.family.data.local.FolderEntity
 import ru.ite.family.data.local.TagEntity
@@ -110,6 +111,139 @@ internal class DocumentsController(
                 repo.setDocumentPath(id, null)
             }
         }
+    }
+
+    /**
+     * Скачать папку (со вложенными) для офлайна: каждый файл кладём во внутренний
+     * каталог приложения и помечаем `localPath`, как при «Скачать для офлайна» у файла.
+     * Уже скачанные пропускаем, ошибка одного файла не отменяет остальные.
+     */
+    fun downloadFolderOffline(folderId: String) {
+        scope.launch {
+            onMessage("Скачиваю папку для офлайна…")
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val subtree = exportSubtree(repo.activeFolders(), folderId)
+                        ?: error("Папка не найдена")
+                    var total = 0
+                    var ready = 0
+                    var downloaded = 0
+                    var lastError: String? = null
+                    for ((id, _) in subtree) {
+                        for (document in repo.documentsInFolder(id)) {
+                            total++
+                            val cached = document.localPath
+                                ?.let { File(it) }
+                                ?.takeIf { it.exists() }
+                            if (cached != null) {
+                                ready++
+                                continue
+                            }
+                            runCatching { cacheDocumentLocally(document) }
+                                .onSuccess {
+                                    ready++
+                                    downloaded++
+                                }
+                                .onFailure { error ->
+                                    lastError = error.message
+                                    logs.error(
+                                        "documents",
+                                        "Не удалось скачать файл ${document.name} для офлайна",
+                                        error,
+                                        "folderOffline",
+                                    )
+                                }
+                        }
+                    }
+                    FolderOfflineOutcome(total, ready, downloaded, lastError)
+                }
+            }
+            result.onFailure { error ->
+                logs.error("documents", "Не удалось скачать папку для офлайна", error, "folderOffline")
+                onMessage(error.message ?: "Не удалось скачать папку для офлайна")
+            }.onSuccess { outcome ->
+                when {
+                    outcome.total == 0 -> onMessage("В папке нет файлов")
+                    outcome.ready == outcome.total && outcome.downloaded == 0 ->
+                        onMessage("Все файлы папки уже доступны офлайн")
+                    outcome.ready == outcome.total ->
+                        onMessage("Папка доступна офлайн: файлов — ${outcome.downloaded}")
+                    outcome.ready > 0 -> onMessage(
+                        "Скачано для офлайна ${outcome.ready} из ${outcome.total}; " +
+                            "остальные не скачались" +
+                            (outcome.lastError?.let { ": $it" } ?: ""),
+                    )
+                    else -> onMessage(
+                        "Не удалось скачать папку" +
+                            (outcome.lastError?.let { ": $it" } ?: ""),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Убрать офлайн-копии всех файлов папки (невыгруженные правки не трогаем). */
+    fun removeFolderDownload(folderId: String) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val subtree = exportSubtree(repo.activeFolders(), folderId)
+                        ?: error("Папка не найдена")
+                    var removed = 0
+                    var kept = 0
+                    for ((id, _) in subtree) {
+                        for (document in repo.documentsInFolder(id)) {
+                            val path = document.localPath ?: continue
+                            if (document.pendingUpload) {
+                                kept++
+                                continue
+                            }
+                            runCatching { File(path).delete() }
+                            repo.setDocumentPath(document.id, null)
+                            removed++
+                        }
+                    }
+                    removed to kept
+                }
+            }
+            result.onSuccess { (removed, kept) ->
+                when {
+                    removed > 0 && kept > 0 -> onMessage(
+                        "Удалено с устройства файлов: $removed; ждут отправки — $kept",
+                    )
+                    removed > 0 -> onMessage("Удалено с устройства файлов: $removed")
+                    kept > 0 -> onMessage("Невыгруженные файлы оставлены на устройстве: $kept")
+                    else -> onMessage("На устройстве нет копий файлов папки")
+                }
+            }.onFailure { error ->
+                logs.error(
+                    "documents",
+                    "Не удалось удалить офлайн-копии папки",
+                    error,
+                    "folderOffline",
+                )
+                onMessage(error.message ?: "Не удалось удалить копии папки")
+            }
+        }
+    }
+
+    /** Локальная копия документа: существующая или скачанная с сервера. */
+    private suspend fun cacheDocumentLocally(document: DocumentEntity): File {
+        document.localPath?.let { File(it) }?.takeIf { it.exists() }?.let { return it }
+        val bytes = sync.downloadDocument(document.id)
+        val dir = File(app.filesDir, "documents").apply { mkdirs() }
+        // Расширение обязательно: Word/WPS не открывают DOCX/XLSX
+        // без него, а ACTION_VIEW ориентируется на имя файла.
+        val extension = extensionForMime(document.mime)
+        val target = File(
+            dir,
+            if (extension.isBlank()) document.id else "${document.id}.$extension",
+        )
+        // Старая копия без расширения больше не нужна.
+        File(dir, document.id).takeIf { it.exists() && it != target }?.delete()
+        target.writeBytes(bytes)
+        repo.setDocumentPath(document.id, target.absolutePath)
+        return target
     }
 
     /**
@@ -247,23 +381,7 @@ internal class DocumentsController(
             val file = withContext(Dispatchers.IO) {
                 runCatching {
                     val document = repo.documentItem(id) ?: error("Документ не найден")
-                    document.localPath?.let { File(it) }?.takeIf { it.exists() }?.let {
-                        return@runCatching it
-                    }
-                    val bytes = sync.downloadDocument(id)
-                    val dir = File(app.filesDir, "documents").apply { mkdirs() }
-                    // Расширение обязательно: Word/WPS не открывают DOCX/XLSX
-                    // без него, а ACTION_VIEW ориентируется на имя файла.
-                    val extension = extensionForMime(document.mime)
-                    val target = File(
-                        dir,
-                        if (extension.isBlank()) id else "$id.$extension",
-                    )
-                    // Старая копия без расширения больше не нужна.
-                    File(dir, id).takeIf { it.exists() && it != target }?.delete()
-                    target.writeBytes(bytes)
-                    repo.setDocumentPath(id, target.absolutePath)
-                    target
+                    cacheDocumentLocally(document)
                 }.onFailure {
                     onMessage(it.message ?: "Не удалось скачать файл")
                 }.getOrNull()
@@ -392,5 +510,12 @@ private data class ExportOutcome(
     val total: Int,
     val saved: Int,
     val rootPath: String,
+    val lastError: String?,
+)
+
+private data class FolderOfflineOutcome(
+    val total: Int,
+    val ready: Int,
+    val downloaded: Int,
     val lastError: String?,
 )

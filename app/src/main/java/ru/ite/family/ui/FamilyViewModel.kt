@@ -186,6 +186,8 @@ class FamilyViewModel(app: Application) : AndroidViewModel(app) {
     fun moveDocument(id: String, folderId: String?) = docs.moveDocument(id, folderId)
     fun setDocumentTags(id: String, tags: List<String>) = docs.setDocumentTags(id, tags)
     fun removeDocumentDownload(id: String) = docs.removeDocumentDownload(id)
+    fun downloadFolderOffline(id: String) = docs.downloadFolderOffline(id)
+    fun removeFolderDownload(id: String) = docs.removeFolderDownload(id)
     fun exportFolder(id: String) = docs.exportFolder(id)
     fun uploadDocument(
         uri: android.net.Uri,

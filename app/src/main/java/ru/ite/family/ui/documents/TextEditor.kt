@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -37,9 +39,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -48,10 +60,12 @@ import kotlinx.coroutines.launch
 import ru.ite.family.ui.FamilyViewModel
 import ru.ite.family.ui.components.FamilySnackbarHost
 import ru.ite.family.util.documentDisplayName
+import ru.ite.family.util.findTextLinks
 
 /**
- * Редактор TXT внутри приложения: загрузка (локально или с сервера), правка,
- * «Сохранить» с выгрузкой в синк. Уход с несохранённым текстом — через вопрос.
+ * Просмотр и правка TXT внутри приложения. Открывается в режиме просмотра:
+ * ссылки http(s) кликабельны. «Редактировать» переключает в поле ввода,
+ * «Сохранить» пишет локальный файл, ставит выгрузку в синк и возвращает просмотр.
  */
 @Composable
 internal fun TextEditorDialog(
@@ -65,11 +79,14 @@ internal fun TextEditorDialog(
     var original by rememberSaveable(documentId) { mutableStateOf("") }
     var loading by rememberSaveable(documentId) { mutableStateOf(true) }
     var error by rememberSaveable(documentId) { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable(documentId) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
     var loadAttempt by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val editorFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(documentId, loadAttempt) {
         if (text != null) return@LaunchedEffect
@@ -89,6 +106,14 @@ internal fun TextEditorDialog(
         )
     }
 
+    // Кнопка «Редактировать»: курсор сразу в поле и клавиатура открыта.
+    LaunchedEffect(editing) {
+        if (editing && text != null) {
+            editorFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+
     val dirty = text != null && text != original
 
     fun doSave(after: () -> Unit = { }) {
@@ -101,6 +126,7 @@ internal fun TextEditorDialog(
             onSaved = {
                 saving = false
                 original = value
+                editing = false
                 scope.launch { snackbarHostState.showSnackbar("Сохранено") }
                 after()
             },
@@ -171,12 +197,19 @@ internal fun TextEditorDialog(
                                     strokeWidth = 2.dp,
                                 )
                                 Spacer(Modifier.size(12.dp))
-                            } else {
+                            } else if (editing) {
                                 TextButton(
                                     onClick = { doSave() },
                                     enabled = dirty && text != null,
                                 ) {
                                     Text("Сохранить")
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { editing = true },
+                                    enabled = text != null && !loading && error == null,
+                                ) {
+                                    Text("Редактировать")
                                 }
                             }
                         }
@@ -209,18 +242,47 @@ internal fun TextEditorDialog(
                                 }
                             }
 
-                            else -> OutlinedTextField(
+                            editing -> OutlinedTextField(
                                 value = text.orEmpty(),
                                 onValueChange = { text = it },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .focusRequester(editorFocus),
                                 enabled = text != null,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                                     fontFamily = FontFamily.Monospace,
                                 ),
                                 placeholder = { Text("Текст файла") },
                             )
+
+                            else -> {
+                                val linkColor = MaterialTheme.colorScheme.primary
+                                val annotated = remember(text, linkColor) {
+                                    linkAnnotatedString(text.orEmpty(), linkColor)
+                                }
+                                val current = text.orEmpty()
+                                if (current.isEmpty()) {
+                                    Text(
+                                        "Файл пуст",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = annotated,
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -248,6 +310,30 @@ internal fun TextEditorDialog(
                     },
                 )
             }
+        }
+    }
+}
+
+/** Текст для режима просмотра: http(s)-ссылки становятся кликабельными. */
+private fun linkAnnotatedString(text: String, linkColor: Color): AnnotatedString {
+    val links = findTextLinks(text)
+    if (links.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        links.forEach { link ->
+            addLink(
+                LinkAnnotation.Url(
+                    url = link.url,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                        ),
+                    ),
+                ),
+                link.start,
+                link.end,
+            )
         }
     }
 }

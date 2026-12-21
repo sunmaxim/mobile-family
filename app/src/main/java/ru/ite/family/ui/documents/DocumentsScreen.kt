@@ -490,6 +490,8 @@ fun DocumentsScreen(vm: FamilyViewModel) {
                         folder = folder,
                         offline = folderOffline[folder.id],
                         onOpen = { currentFolderId = folder.id },
+                        onDownloadOffline = { vm.downloadFolderOffline(folder.id) },
+                        onRemoveOffline = { vm.removeFolderDownload(folder.id) },
                         onExport = { exportFolder(folder.id) },
                         onRename = {
                             nameDialog = NameDialogState("Имя папки", folder.name) {
@@ -625,6 +627,8 @@ private fun FolderRow(
     folder: FolderEntity,
     offline: FolderOffline?,
     onOpen: () -> Unit,
+    onDownloadOffline: () -> Unit,
+    onRemoveOffline: () -> Unit,
     onExport: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
@@ -675,6 +679,19 @@ private fun FolderRow(
                 Icon(Icons.Default.MoreVert, contentDescription = "Действия")
             }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val info = offline
+                if (info != null && info.hasFiles && !info.allDownloaded) {
+                    DropdownMenuItem(
+                        text = { Text("Скачать для офлайна") },
+                        onClick = { menu = false; onDownloadOffline() },
+                    )
+                }
+                if (info != null && info.hasFiles && info.anyDownloaded) {
+                    DropdownMenuItem(
+                        text = { Text("Удалить с устройства") },
+                        onClick = { menu = false; onRemoveOffline() },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Скачать в Downloads") },
                     onClick = { menu = false; onExport() },
@@ -1210,7 +1227,11 @@ private fun renderPdfPage(renderer: PdfRenderer, index: Int): Bitmap? = runCatch
     }
 }.getOrNull()
 
-private data class FolderOffline(val hasFiles: Boolean, val allDownloaded: Boolean)
+private data class FolderOffline(
+    val hasFiles: Boolean,
+    val allDownloaded: Boolean,
+    val anyDownloaded: Boolean,
+)
 
 /** Сама папка и всё её поддерево — цели перемещения внутри себя запрещены. */
 private fun subtreeIds(folders: List<FolderEntity>, rootId: String): Set<String> {
@@ -1237,19 +1258,22 @@ private fun computeFolderOffline(
     fun walk(id: String): FolderOffline {
         var hasFiles = false
         var allDownloaded = true
+        var anyDownloaded = false
         val own = files[id].orEmpty()
         if (own.isNotEmpty()) {
             hasFiles = true
             allDownloaded = own.all { it.document.localPath != null }
+            anyDownloaded = own.any { it.document.localPath != null }
         }
         children[id].orEmpty().forEach { child ->
             val sub = walk(child.id)
             if (sub.hasFiles) {
                 hasFiles = true
                 allDownloaded = allDownloaded && sub.allDownloaded
+                anyDownloaded = anyDownloaded || sub.anyDownloaded
             }
         }
-        return FolderOffline(hasFiles, allDownloaded).also { result[id] = it }
+        return FolderOffline(hasFiles, allDownloaded, anyDownloaded).also { result[id] = it }
     }
 
     folders.forEach { walk(it.id) }
